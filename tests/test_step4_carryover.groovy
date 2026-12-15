@@ -18,6 +18,29 @@ steps.found = false; handed = Settings.framesFromFiji(steps)
 assert handed.first == 1 && handed.last == 20 && handed.note.contains('guess')
 println 'PASS: Step 4 takes its baseline and stimulus time from the frames confirmed in Fiji'
 
+// which of the two Step 4 starts from (2026.12.14.2): frames confirmed in Fiji for this recording come before the stimulus frame
+// of the last analysis, which may be another experiment's. Seen on screen: 59 from an earlier session for a recording confirmed as 1-9.
+ij.Prefs.set('calcium.step4.stimulus_after_frame', 59d)
+def start = Settings.startingFrames(new Expando(n: 200, blindFirst: 1, blindLast: 9, found: false))
+assert start.stimulusFrom == 'fiji' && start.handed.first == 1 && start.handed.last == 9 && start.handed.chosen == [first: 1, last: 9] : 'confirmed 1-9: baseline 1-9, stimulus after frame 9, not after 59'
+assert start.fromFiji.is(start.handed) && start.handed.note.contains('frames you confirmed in Fiji (1–9)') && !start.handed.note.contains('59')
+def startDraft = Settings.draft([frames: 200, hz: 0.5d, baselineStart: start.handed.first, baselineEnd: start.handed.last, recording: 'rec', folder: work])
+assert (startDraft.protocol.windows[0].Stimulus_onset_s as double) == 18d && (startDraft.protocol.windows[0].Baseline_end_s as double) == 18d : 'at 2 s per frame the stimulus starts at 18 s'
+start = Settings.startingFrames(new Expando(n: 300, blindFirst: 1, blindLast: 113, found: true, b0: 94, b1: 113, onset: 122))
+assert start.stimulusFrom == 'fiji' && start.handed.first == 94 && start.handed.last == 113 : 'confirmed frames win also when a rise was found'
+// nothing confirmed in Fiji: the last analysis is the better start, when its frame lies inside the recording
+start = Settings.startingFrames(new Expando(n: 200, blindFirst: 0, blindLast: 0, found: false))
+assert start.stimulusFrom == 'last-recording' && start.handed.first == 40 && start.handed.last == 59 && start.handed.chosen == null && start.handed.note.contains('after frame 59, as in your last analysis')
+assert start.fromFiji.first == 1 && start.fromFiji.last == 20 : 'Fiji\'s own guess is kept beside it: remembered settings are filed under it'
+start = Settings.startingFrames(new Expando(n: 300, blindFirst: 0, blindLast: 0, found: true, b0: 94, b1: 113, onset: 122))
+assert start.stimulusFrom == 'last-recording' && start.handed.last == 59 && start.fromFiji.last == 113
+start = Settings.startingFrames(new Expando(n: 60, blindFirst: 0, blindLast: 0, found: false))
+assert start.stimulusFrom == 'fiji' && start.handed.last == 20 : 'frame 59 of a 60-frame recording leaves no response: not offered'
+ij.Prefs.set('calcium.step4.stimulus_after_frame', 0d)
+start = Settings.startingFrames(new Expando(n: 200, blindFirst: 0, blindLast: 0, found: false))
+assert start.stimulusFrom == 'fiji' && start.handed.last == 20 : 'no analysis run yet: nothing to offer'
+println 'PASS: frames confirmed in Fiji come before the stimulus frame of the last analysis; that frame is offered only when none were confirmed'
+
 // the draft built from them, and the baseline sample count
 def data = [frames: 300, hz: 1d, baselineStart: 1, baselineEnd: 21, recording: 'rec', folder: work]
 def draft = Settings.draft(data)

@@ -146,6 +146,15 @@ const assert = require('assert/strict');
     assert.equal(await page.getAttribute('#cell', 'placeholder'), 'None', 'and none is a choice: an empty box');
     assert.equal(await page.inputValue('#cell'), '', 'the page opens with no cell selected'); assert.ok(await page.isDisabled('#zoom-cell'));
     assert.ok(await page.locator('#windows-editor details').evaluateAll((details) => details.every((d) => !d.open)), 'advanced response rules start collapsed');
+    // The first screen shows what an analysis needs. The picture keeps View and playback; its outline and zoom controls open with
+    // "View options" and stay open. Zoomed in while they are folded, the way back stays on the picture.
+    const foldedPicture = async () => [await page.getAttribute('#more-picture', 'aria-expanded'), await page.isVisible('#view'), await page.isVisible('#play'), await page.isVisible('#outlines'), await page.isVisible('#outline-width'), await page.isVisible('#outline-colours'), await page.isVisible('#number-cells'), await page.isVisible('#zoom-cell'), await page.isVisible('#view-tools')];
+    assert.deepEqual(await foldedPicture(), ['false', true, true, false, false, false, false, false, false], 'the outline and zoom controls start folded');
+    assert.deepEqual(await page.locator('#side details.card > summary').allTextContents(), ['More settings'], 'the settings column has one fold under Timing');
+    await page.locator('#picture').hover(); await page.keyboard.down('Control'); await page.mouse.wheel(0, -400); await page.keyboard.up('Control');
+    await page.waitForFunction(() => window.calciumStep4.Pic.zoom > 1); assert.ok(await page.isVisible('#view-tools') && await page.isHidden('#outlines'), 'zoomed in: Whole picture is there to go back');
+    await page.click('#zoom-all'); await page.waitForFunction(() => window.calciumStep4.Pic.zoom === 1); assert.ok(await page.isHidden('#view-tools'));
+    await page.click('#more-picture'); assert.deepEqual(await foldedPicture(), ['true', true, true, true, true, true, true, true, true], 'View options shows them');
     assert.ok(await page.evaluate(() => {
       const transport = document.getElementById('transport').getBoundingClientRect();
       const picture = document.getElementById('picture').getBoundingClientRect();
@@ -262,7 +271,7 @@ const assert = require('assert/strict');
     assert.ok(priorRevision > 0);
     await page.reload(); await page.waitForFunction(() => window.calciumStep4 && window.calciumStep4.S.state); await waitFrame(1);
     assert.ok(await page.evaluate((previous) => window.calciumStep4.S.revision >= previous, priorRevision));
-    await page.click('#optional-settings > summary'); await page.fill('#condition', 'Reopened session');
+    await openAdvanced(); await page.fill('#condition', 'Reopened session');
     await page.waitForFunction((previous) => window.calciumStep4.S.state.draftRevision > previous, priorRevision);
     assert.equal(await page.evaluate(async () => (await (await fetch('api/session')).json()).draft.values.condition), 'Reopened session');
     const savedRevision = await page.evaluate(() => window.calciumStep4.S.state.draftRevision);
@@ -438,6 +447,15 @@ const assert = require('assert/strict');
     await page.check('#confirmed'); await page.click('#analyze');
     await page.waitForFunction(() => window.calciumStep4.S.results && !window.calciumStep4.S.state.busy, null, { timeout: 15000 });
     await page.waitForFunction(() => document.getElementById('review-stage').textContent === 'Completed analysis');
+    // The first results show who responded, not one average of every cell. A cell shows over the average; with no cell the plot
+    // goes back to the overview it came from. All traces, Signal and the Y axis open with "Plot options"; Fiji keeps both folds.
+    { const plotNow = () => page.evaluate(() => window.calciumStep4.S.plotMode);
+      assert.equal(await plotNow(), 'calls', 'the first results open on responders against non-responders');
+      assert.deepEqual([await page.getAttribute('#more-plot', 'aria-expanded'), await page.isVisible('[data-plot=calls]'), await page.isVisible('#every'), await page.isVisible('#signal'), await page.isVisible('#y-min')], ['false', true, false, false, false], 'the plot shows its views; the rest is folded');
+      await openCell('Cell001'); assert.equal(await plotNow(), 'cell'); await openCell(''); assert.equal(await plotNow(), 'calls', 'no cell: back to the overview');
+      await page.click('#more-plot'); assert.ok(await page.isVisible('#every') && await page.isVisible('#signal') && await page.isVisible('#y-min'), 'Plot options shows them');
+      await page.waitForFunction(async () => { const prefs = (await (await fetch('api/session', { cache: 'no-store' })).json()).prefs; return prefs['step4.more.picture'] === '1' && prefs['step4.more.plot'] === '1'; });
+      await page.click('[data-plot=mean]'); }   // the checks below were written from the average
     const sent = JSON.parse(fs.readFileSync(path.join(out, 'sent.json'), 'utf8'));
     const submitted = JSON.parse(sent.protocol_json);
     assert.equal(submitted.schema_version, 2);
@@ -680,7 +698,7 @@ const assert = require('assert/strict');
     // The call table says which one set it (Threshold_source). Two levels with one value are one line. The verdict above the plot says
     // what the cell needed and what set that. (The cells of issue 31: noise 12.2 % over a minimum rise of 10 %; noise 7.6 % under it.)
     assert.ok(!(await page.isChecked('#thresholds')) && await page.isEnabled('#thresholds') && await page.isVisible('#thresholds'), 'offered with one cell in ΔF/F₀, and off');
-    for (const mode of ['mean', 'calls']) { await page.click('[data-plot=' + mode + ']'); assert.ok(await page.isHidden('#thresholds-label'), 'not shown where no thresholds are drawn (' + mode + '): no greyed box'); }
+    for (const mode of ['calls', 'mean']) { await page.click('[data-plot=' + mode + ']'); assert.ok(await page.isHidden('#thresholds-label'), 'not shown where no thresholds are drawn (' + mode + '): no greyed box'); }
     await page.click('[data-plot=cell]'); assert.ok(await page.isVisible('#thresholds-label'));
     const withCall = (changes, read) => page.evaluate(async ([changes, read]) => { const f = window.calciumStep4, row = f.S.results.callsByWindow[f.S.window][f.S.cell], kept = Object.assign({}, row); Object.assign(row, changes);
       try { f.pick(f.S.cell); return read === 'verdict' ? document.getElementById('verdict').textContent : null; } finally { if (read) { for (const key of Object.keys(row)) delete row[key]; Object.assign(row, kept); f.pick(f.S.cell); } } }, [changes, read || null]);
@@ -812,7 +830,8 @@ const assert = require('assert/strict');
     assert.equal(await app('cell'), null, 'Escape leaves no cell selected'); assert.equal(await app('plot'), 'mean');
     await page.keyboard.press('ArrowRight'); assert.equal(await app('cell'), 'Cell001', 'the arrows start from the first cell');
     await page.click('[data-plot=calls]'); await openCell('Cell002'); assert.equal(await app('plot'), 'calls', 'a plot type chosen by hand stays');
-    await page.click('[data-plot=cell]'); await openCell('Cell001');
+    await page.click('[data-plot=cell]'); await openCell(''); assert.equal(await app('plot'), 'calls', 'with no cell the plot goes back to the overview chosen last');
+    await page.click('[data-plot=mean]'); await openCell('Cell001'); assert.equal(await app('plot'), 'cell');
     // The picture: a click on a cell opens it, a click on empty space shows no cell, a drag (pan) is not a click, and a double-click
     // on empty space shows the whole picture and keeps the cell. The Cell box: its ✕ empties it; Esc in it only undoes the typing.
     // (a spot well inside a cell other than the open one, and a spot with no outline within 8 pixels; neither under the controls that lie on the picture's corner)
@@ -1985,6 +2004,7 @@ const assert = require('assert/strict');
     await openEditor('plot'); await page.selectOption('#figure-save-format', 'tiff'); await page.selectOption('#figure-save-dpi', '600'); await typeBox('width', '6');
     await page.waitForFunction(async () => { const kept = (await (await fetch('api/session', { cache: 'no-store' })).json()).prefs; return kept['step4.format'] === 'tiff' && kept['step4.dpi'] === '600' && /"width":6/.test(kept['step4.figure.plot'] || ''); });
     await page.reload(); await page.waitForFunction(() => window.calciumStep4 && window.calciumStep4.S.results && !document.getElementById('edit-plot').disabled && !document.getElementById('plot-card').hidden);
+    assert.equal(await page.evaluate(() => window.calciumStep4.S.plotMode), 'calls', 'a page opened on saved results shows responders against non-responders first'); await page.click('[data-plot=mean]');   // the checks below were written from the average
     assert.deepEqual(await page.evaluate(() => ['save-format', 'save-dpi'].map((id) => document.getElementById(id).value)), ['tiff', '600'], 'the page\'s lists show what was kept before Options is ever opened');
     await openEditor('plot');
     assert.deepEqual([await page.inputValue('#figure-save-format'), await page.inputValue('#figure-save-dpi'), await page.isVisible('#figure-save-compression'), await page.inputValue('#figure-width'), await page.isVisible('#figure-earlier')], ['tiff', '600', true, '6', true]);
@@ -2608,7 +2628,7 @@ const assert = require('assert/strict');
     assert.deepEqual([await page.isVisible('#mark'), await page.isHidden('#mark-said')], [true, true], 'the file moved away, the button is back');
 
     // ---------------------------------------------------------------- automatic marks
-    // The option, under Advanced, off as the page opens. It is a setting of the analysis: ticking it changes the settings, Fiji
+    // The option, under More settings, off as the page opens. It is a setting of the analysis: ticking it changes the settings, Fiji
     // keeps it with the others, and unticking it takes the change back.
     const option = () => page.evaluate(() => { const box = document.getElementById('automatic-marks'), label = box.closest('label');
       return { advanced: !!box.closest('#protocol-details'), text: label.textContent.trim(), title: label.title, checked: box.checked }; });
@@ -2625,6 +2645,7 @@ const assert = require('assert/strict');
     assert.deepEqual(['automatic_marks' in await keptValues(), await page.isHidden('#applied-note'), await page.isHidden('#discard')], [false, true, true], 'off again: the settings of the analysis shown');
     await page.check('#automatic-marks'); await synced();
     await page.reload(); await page.waitForFunction(() => window.calciumStep4 && window.calciumStep4.S.results && window.calciumStep4.S.state && !document.getElementById('plot-card').hidden);
+    assert.equal(await page.evaluate(() => window.calciumStep4.S.plotMode), 'calls', 'a page opened on saved results shows responders against non-responders first'); await page.click('[data-plot=mean]');   // the checks below were written from the average
     assert.equal(await page.isChecked('#automatic-marks'), true, 'after a reload, the option as Fiji keeps it');
     // A run with the option on: the responder flagged as a possible passing object, Cell001, is marked Did not respond
     // automatically; neither the cell flagged that did not respond (Cell002) nor the one whose field moved (Cell005) is. The

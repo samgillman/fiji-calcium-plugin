@@ -13,7 +13,7 @@
     (group === 3 && call === 'Excluded') || (group === 4 && call === 'Unscorable') || (group === 5 && qualityFor(name).length > 0 && (!S.qualityFlag || qualityFor(name).includes(S.qualityFlag))) ||
     (group === 6 && !!markOf(name));
   const S = { unlinked: new Set(), validationShown: null, imported: null, info: null, state: null, results: null, version: -1, group: 0, cell: null, listed: [], keep: null, frame: 1, view: 'raw', viewChosen: false,
-    every: false, thresholds: false, plotMode: 'mean', signal: 'dff', outlines: true, outlineWidth: 1, outlineColours: 'call', numberCells: false, saveArea: 'whole', timer: null, lost: 0, note: null, polling: false, paths: [], boxes: [], draft: null, draftAck: '', revision: 0, draftTimer: null, draftQueue: Promise.resolve(), window: null, saving: false, initialDraft: null, protocolDrafts: {}, quality: {}, metrics: {}, closed: false,
+    every: false, thresholds: false, plotMode: 'mean', rest: 'calls', callsKept: false, plotOpened: false, signal: 'dff', outlines: true, outlineWidth: 1, outlineColours: 'call', numberCells: false, saveArea: 'whole', timer: null, lost: 0, note: null, polling: false, paths: [], boxes: [], draft: null, draftAck: '', revision: 0, draftTimer: null, draftQueue: Promise.resolve(), window: null, saving: false, initialDraft: null, protocolDrafts: {}, quality: {}, metrics: {}, closed: false,
     marking: null, reviewing: false, carried: null, said: null, finishing: false };   // the open mark form ({ cell }); a mark on its way to Fiji; the carried marks of this run; what Fiji said after the last mark; results read before the run was over (poll)
   const Plot = { dirty: true, layer: document.createElement('canvas'), x0: null, x1: null, y: {}, hover: null, at: null, readout: null, line: false, movedAt: -1e9, rest: null, geom: null, scrubbing: false, drawn: [], series: [] };
   const LINGER = 1500;   // ms the plot keeps showing where the picture is after the frame last moved
@@ -965,6 +965,7 @@
     for (const option of $('signal').options) option.disabled = option.value !== 'dff' && !hasTable(option.value);
     if ($('signal').selectedOptions[0].disabled) { S.signal = Data.signal = 'dff'; $('signal').value = 'dff'; $('data-signal').value = 'dff'; }
     Plot.x0 = Plot.x1 = null; updateWindow(); setFrame(S.frame); showState();
+    if (!S.plotOpened) { S.plotOpened = true; if (S.plotMode === 'mean') setPlotMode(S.cell ? 'cell' : S.rest); }
   }
   /** % responding to the primary stimulus as worked out in Fiji (results.tally), by row key: all, blind, later, quiet.
    *  With the switch on, the cells whose corrected fluorescence went below zero are left out of every row. While review marks
@@ -1259,8 +1260,9 @@
   const codesRecord = (added) => added ? { qc_flags: 'QC_flags includes the codes of the call checks, after the engine\'s codes.' } : {};
   /** A saved row with every column of its header, for columns put after it. */
   const fullRow = (row, n) => { const own = row.slice(0, n); while (own.length < n) own.push(''); return own; };
-  /** The plot opens on the average alone and stays on what was chosen: picking a cell never changes what the plot shows.
-   *  A cell's own trace appears only under "One cell + average". */
+  /** With no cell the plot shows an overview (S.rest). The first results open on responders against non-responders: the
+   *  average of every cell hides a few responders, and falls with a fading signal even when cells responded. "Average", once
+   *  chosen, is the overview instead. A cell's own trace appears only under "One cell + average". */
   function setPlotMode(mode) {
     // "Around the cell" is in gray levels: the Y axis typed in the figure editor for the other plots is kept for them, and its
     // own for it, each put back when its kind of plot is shown again
@@ -1273,12 +1275,15 @@
   /** The Y axis boxes under the plot show the limits typed for what the plot shows (yKey). */
   const showY = () => { const now = Plot.y[yKey()] || {}; $('y-min').value = finite(now.lo) ? now.lo : ''; $('y-max').value = finite(now.hi) ? now.hi : ''; };
   /** A cell chosen by the person (list, arrows, a click on the picture, a trace, a table row or the heatmap), or none. The plot
-   *  follows: with a cell it shows that cell over the average, with none the average alone. "Responders vs non-responders" stays,
-   *  and so does "Around the cell" while a cell is selected. */
+   *  follows: with a cell it shows that cell over the average, with none the overview it came from (S.rest). "Responders vs
+   *  non-responders" chosen with its button stays, and so does "Around the cell" while a cell is selected. */
   function chooseCell(name) {
     pick(name || null);
-    if (S.results && S.cell && S.plotMode === 'mean') setPlotMode('cell'); else if (S.results && !S.cell && (S.plotMode === 'cell' || S.plotMode === 'around')) setPlotMode('mean');
+    if (S.results && S.cell && (S.plotMode === 'mean' || (S.plotMode === 'calls' && !S.callsKept))) setPlotMode('cell');
+    else if (S.results && !S.cell && (S.plotMode === 'cell' || S.plotMode === 'around')) setPlotMode(S.rest);
   }
+  /** A plot chosen with its button. "Average" and "Responders vs non-responders" are also what the plot goes back to with no cell. */
+  function choosePlot(mode) { if (mode === 'mean' || mode === 'calls') S.rest = mode; S.callsKept = mode === 'calls'; setPlotMode(mode); }
   /** The cell meant by what was typed in the Cell box: its shown name ("Cell 12"), its saved name, or its number alone.
    *  null for an empty box (no cell); undefined when nothing in the Show list matches. */
   function cellTyped(text, numberToo) {
@@ -3221,6 +3226,13 @@
     handle.addEventListener('dblclick', () => { apply(null); store(key, null); redraw(); });
   }
   function wire() {
+    // The first screen shows what an analysis needs: the other controls of the picture and of the plot open with one button each,
+    // and stay as they were left.
+    for (const [button, card, key] of [['more-picture', 'picture-card', 'step4.more.picture'], ['more-plot', 'plot-card', 'step4.more.plot']]) {
+      const show = (on) => { $(card).classList.toggle('more', on); $(button).setAttribute('aria-expanded', on ? 'true' : 'false'); };
+      Layout.apply[key] = (value) => show(value === '1'); show(stored(key) === '1');
+      $(button).addEventListener('click', () => { const on = !$(card).classList.contains('more'); show(on); store(key, on ? '1' : '0'); redraw(); });
+    }
     const helpOn = stored('step4.help') === '1'; document.body.classList.toggle('show-help', helpOn); $('toggle-help').textContent = helpOn ? 'Hide explanations' : 'Show explanations';
     $('toggle-help').addEventListener('click', () => { const on = document.body.classList.toggle('show-help'); store('step4.help', on ? '1' : '0'); $('toggle-help').textContent = on ? 'Hide explanations' : 'Show explanations'; redraw(); });
     dragEdge($('resize-side'), (e) => Math.round(Math.max(260, Math.min(window.innerWidth * 0.6, e.clientX - $('side').getBoundingClientRect().left - 10))) + 'px',
@@ -3229,7 +3241,7 @@
       (value) => { const split = document.querySelector('.split'); split.classList.toggle('sized', !!value); if (value) split.style.setProperty('--split-h', value); else split.style.removeProperty('--split-h'); }, 'step4.height');
     dragEdge($('resize-split'), (e) => { const box = document.querySelector('.split').getBoundingClientRect(); return Math.max(20, Math.min(80, (e.clientX - box.left - 7) / box.width * 100)).toFixed(1) + '%'; },
       (value) => { const split = document.querySelector('.split'); if (value) split.style.setProperty('--pic-w', value); else split.style.removeProperty('--pic-w'); }, 'step4.split');
-    for (const button of document.querySelectorAll('[data-plot]')) button.addEventListener('click', () => setPlotMode(button.dataset.plot));
+    for (const button of document.querySelectorAll('[data-plot]')) button.addEventListener('click', () => choosePlot(button.dataset.plot));
     { const button = document.querySelector('[data-plot="around"]'); button.dataset.title = button.title; }   // its tooltip says why while it is off
     for (const [id, end] of [['y-min', 'lo'], ['y-max', 'hi']]) $(id).addEventListener('input', () => {
       const value = typedNumber($(id).value), now = Plot.y[yKey()] || (Plot.y[yKey()] = {});

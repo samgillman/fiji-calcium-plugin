@@ -529,3 +529,10 @@ p + .field-warning, p + .field-error { justify-content: flex-start; text-align: 
 .stage .view-map:hover, .stage .view-map:active { opacity: 1; } .stage .view-map.left { inset: auto auto 8px 8px; }   /* faint until used; on the left while the selected cell lies under its corner */
 .stage.zoomed .movie-message { right: 152px; }   /* clear of the map */
 .toolbar.dark label { color: #c5ced8; }   /* a label on the dark bar is light, as "View" is */
+/* The first screen shows what an analysis needs. The other controls of the picture and of the plot open with one button each
+   ("View options", "Plot options") and stay as they were left. Zoomed in, the way back stays on the picture. */
+.more-items { display: contents; }
+#picture-card:not(.more) .more-items, #plot-card:not(.more) .more-items { display: none; }
+#picture-card:not(.more) #view-tools:has(#zoom-all:disabled) { display: none; }
+.more-toggle::after { content: '▸'; font-size: 10px; margin-left: 6px; opacity: .75; }
+.more-toggle[aria-expanded=true]::after { content: '▾'; }

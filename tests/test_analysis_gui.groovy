@@ -101,6 +101,10 @@ try {
             def g=screenshot.createGraphics();try{ui.paint(g)}finally{g.dispose()}
             javax.imageio.ImageIO.write(screenshot,'png',new File('build/analysis-gui/window-'+label+'.png'))
         }
+        // Both baseline boxes are whole and on one row. A row too wide for the settings column wraps and is cut off at one
+        // line: the last baseline frame had no box to be seen (found on screen, 14 Dec 2026).
+        def firstBox=ui.fields.baseline_start,lastBox=ui.fields.baseline_end
+        assert lastBox.y==firstBox.y && lastBox.x>=firstBox.x+firstBox.width && lastBox.x+lastBox.width<=lastBox.parent.width && lastBox.y+lastBox.height<=lastBox.parent.height : 'The last baseline frame has its box beside the first: '+lastBox.bounds+' in a row of '+lastBox.parent.size
         ui.tabs.selectedIndex=1
         // Headline tiles and outline styles repeat the saved Responder counts and calls; they add no new calculation.
         // one decimal, as on the page and in the finishing sentence (2 of 3 is 66.7 %, not 67 %)
