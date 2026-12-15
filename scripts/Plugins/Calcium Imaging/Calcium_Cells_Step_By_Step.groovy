@@ -1,4 +1,4 @@
-// Ca²⁺ Imaging (Wang Lab)                                                                  version 2026.11.25.1
+// Ca²⁺ Imaging (Wang Lab)                                                                  version 2026.12.14.1
 // One plugin for the whole job on one recording:
 //   1. choose the recording (already open in Fiji, or a file) and a folder for the results
 //   2. the plugin makes the cells visible: all-frames picture, response (found automatically, if there is one), and a
@@ -83,7 +83,48 @@ class CalciumSteps {
     // 65.5 % with two pictures, for 6 % more outlines. Without a graphics chip each picture takes minutes, so it is left out there.
     static double BLIND_CAP_MID = 4
     static double BLIND_MERGE_OVERLAP = 0.10
+    // Brightness scale (2026.12.14.1). The settings above that are gray levels (SHOW_MAX, BRIGHT_MIN, BRIGHT_MAX, BRIGHT_ABOVE,
+    // SUGGEST_BRIGHT, LIKELY_CONTRAST, the three blind caps, and the gray-level numbers inside grade) were chosen on the recordings
+    // of 18 Nov 2026, where a cell is a few gray levels above its background. A recording whose cells are many times brighter
+    // (14 Dec 2026, FSK + NGF dishes: 10 to 80 gray levels) was shown saturated, 64 to 79 % of its field counted as "very bright",
+    // and nearly every outline was graded precipitate or unsure. So each recording gets one number, its brightness scale, and every
+    // gray-level setting is multiplied by it (scaled()). Sizes in pixels, shares and ratios are not scaled, and no measurement is:
+    // the tables are raw gray values minus each cell's background as before. The one thing the scale changes in the tables is which
+    // pixels may be background (not brighter than BRIGHT_ABOVE x scale).
+    // The scale comes from the 90th percentile of the all-frames picture (SCALE_PERCENTILE): at or below SCALE_UP_TO the scale is
+    // exactly 1 and nothing changes; above it the scale is that percentile divided by SCALE_REFERENCE, rounded to one decimal.
+    // SCALE_UP_TO is there only so that the recordings the plugin was set on are handled exactly as before: it lies just above the
+    // brightest of the 13 recordings of 18 Nov 2026 (2.3 to 8.3). Hence the step at SCALE_UP_TO, from 1 to 1.9 or more.
+    // SCALE_REFERENCE 4.4 is the middle of the four audited recordings of 18 Nov (2.3, 4.1, 4.8, 5.0). Tried 14 Dec 2026 on the four
+    // capsaicin recordings of that day (frames 1-9, real Cellpose), outlines graded "likely a cell" with no scale / percentile
+    // divided by 8.3 / by 4.4: PRO1 1 / 133 / 197, PRO2 1 / - / 252, CTRL1 13 / 142 / 207, CTRL2 53 / 106 / 155; share of the
+    // field counted as very bright: 64, 79, 66, 21 % with no scale and 5.9, 2.8, 5.7, 6.4 % divided by 4.4 (18 Nov: 4 to 17 %).
+    static double SCALE_PERCENTILE = 0.90
+    static double SCALE_REFERENCE = 4.4
+    static double SCALE_UP_TO = 8.5
     // -------------------------------------------------------------------
+
+    /** This recording's brightness scale (1 = the settings as written) and what it was taken from: see SCALE_REFERENCE. */
+    double scale = 1d, brightness = 0d
+    /** A gray-level setting for this recording: the setting multiplied by the recording's brightness scale. */
+    double scaled(double setting) { return setting * scale }
+    /** The scale for a picture whose SCALE_PERCENTILE is p. The system property calcium.steps.brightness_scale sets it by hand (tests). */
+    static double scaleFor(double p) {
+        String forced = System.getProperty("calcium.steps.brightness_scale")
+        if (forced != null) { try { double v = Double.parseDouble(forced.trim()); if (v > 0d && !Double.isInfinite(v)) return v } catch (NumberFormatException ignored) { } }
+        if (Double.isNaN(p) || p <= SCALE_UP_TO) return 1d
+        return Math.rint(p / SCALE_REFERENCE * 10d) / 10d
+    }
+    /** Takes scale and brightness from the all-frames picture. (Not named setScale: that would be the setter of the property.) */
+    void scaleFromPicture(float[] picture) {
+        float[] sorted = (float[]) picture.clone(); Arrays.sort(sorted)
+        brightness = sorted.length == 0 ? 0d : (double) sorted[(int) Math.min(sorted.length - 1L, (long) Math.floor(sorted.length * SCALE_PERCENTILE))]
+        scale = scaleFor(brightness)
+        say("Brightness scale: " + levels(scale) + ". The " + Math.round(100 * SCALE_PERCENTILE) + "th percentile of the all-frames picture is " + String.format(Locale.US, "%.1f", brightness) + " gray levels" +
+            (System.getProperty("calcium.steps.brightness_scale") != null ? "; the scale was set by hand." :
+             scale == 1d ? ", not above " + levels(SCALE_UP_TO) + ": every gray-level setting is used as written." :
+             ", above " + levels(SCALE_UP_TO) + ": the scale is that value divided by " + levels(SCALE_REFERENCE) + ", and every gray-level setting of the pictures, the grades and the \"never background\" rule is multiplied by it. Measurements are not scaled."))
+    }
 
     ImagePlus movie
     int n, w, h
@@ -182,7 +223,7 @@ class CalciumSteps {
     void prepare(ImagePlus imp, boolean lookForResponse) {
         movie = imp; n = imp.getStackSize(); w = imp.getWidth(); h = imp.getHeight()
         try { recordingPrint = printOf(imp) } catch (Throwable ignored) { recordingPrint = "" }
-        say(CalciumRelease.NAME + ", version 2026.11.25.1")
+        say(CalciumRelease.NAME + ", version 2026.12.14.1")
         say("Recording: " + imp.getTitle() + " (" + n + " frames, " + w + " x " + h + ", " + imp.getBitDepth() + "-bit)")
         // Did the field move? Nothing is corrected; moved frames are named so that they can be kept out of baselines.
         try { motionShifts = CalciumMotion.shifts(imp.getStack(), n) } catch (Throwable ignored) { motionShifts = null }
@@ -194,19 +235,20 @@ class CalciumSteps {
         allPic.setCalibration(imp.getCalibration().copy())
         IJ.run(allPic, "Subtract Background...", "rolling=" + (int) BALL_RADIUS)     // Process > Subtract Background
         IJ.run(allPic, "Gaussian Blur...", "sigma=" + BLUR_PICTURE)                  // Process > Filters > Gaussian Blur
-        allPic.setDisplayRange(0, SHOW_MAX)                                          // Image > Adjust > Brightness/Contrast > Set
-        say("All-frames picture: Z Project Sum Slices 1-" + n + ", Divide " + n + ", Subtract Background rolling=" + (int) BALL_RADIUS + ", Gaussian Blur sigma=" + BLUR_PICTURE + ", shown 0-" + SHOW_MAX)
         float[] a = (float[]) allPic.getProcessor().getPixels()
         flat = (float[]) a.clone()
+        scaleFromPicture(flat)
+        allPic.setDisplayRange(0, scaled(SHOW_MAX))                                  // Image > Adjust > Brightness/Contrast > Set
+        say("All-frames picture: Z Project Sum Slices 1-" + n + ", Divide " + n + ", Subtract Background rolling=" + (int) BALL_RADIUS + ", Gaussian Blur sigma=" + BLUR_PICTURE + ", shown 0-" + scaled(SHOW_MAX))
         ByteProcessor bp = new ByteProcessor(w, h)
         byte[] bpx = (byte[]) bp.getPixels()
-        for (int i = 0; i < a.length; i++) if (a[i] > BRIGHT_ABOVE) bpx[i] = (byte) 255
+        for (int i = 0; i < a.length; i++) if (a[i] > scaled(BRIGHT_ABOVE)) bpx[i] = (byte) 255
         new RankFilters().rank(bp, (double) BRIGHT_GROW, RankFilters.MAX)            // Process > Filters > Maximum
         bright = new boolean[w * h]
         for (int i = 0; i < bpx.length; i++) bright[i] = bpx[i] != 0
         if (lookForResponse) findResponse()
         colourPic = colourComposite(true)
-        say("Colour picture: red = all-frames picture shown " + BRIGHT_MIN + "-" + BRIGHT_MAX + " (precipitate turns yellow), green = all-frames picture 0-" + SHOW_MAX + (found ? ", magenta = response" : ""))
+        say("Colour picture: red = all-frames picture shown " + scaled(BRIGHT_MIN) + "-" + scaled(BRIGHT_MAX) + " (precipitate turns yellow), green = all-frames picture 0-" + scaled(SHOW_MAX) + (found ? ", magenta = response" : ""))
     }
 
     /** Looks for the response and, when there is one, makes the response picture. The movie is only read. */
@@ -240,8 +282,8 @@ class CalciumSteps {
         ImagePlus tmp = new ImagePlus("colour_" + movie.getTitle(), st)
         tmp.setDimensions(st.getSize(), 1, 1)
         CompositeImage ci = new CompositeImage(tmp, IJ.COMPOSITE)
-        ci.setChannelLut(LUT.createLutFromColor(Color.red), 1); ci.setC(1); ci.setDisplayRange(BRIGHT_MIN, BRIGHT_MAX)
-        ci.setChannelLut(LUT.createLutFromColor(Color.green), 2); ci.setC(2); ci.setDisplayRange(0, SHOW_MAX)
+        ci.setChannelLut(LUT.createLutFromColor(Color.red), 1); ci.setC(1); ci.setDisplayRange(scaled(BRIGHT_MIN), scaled(BRIGHT_MAX))
+        ci.setChannelLut(LUT.createLutFromColor(Color.green), 2); ci.setC(2); ci.setDisplayRange(0, scaled(SHOW_MAX))
         if (third) { ci.setChannelLut(LUT.createLutFromColor(Color.magenta), 3); ci.setC(3); ci.setDisplayRange(RESP_MIN, RESP_MAX) }
         if (third && !found) ci.setActiveChannels("110")
         ci.setC(1); ci.setCalibration(movie.getCalibration().copy())
@@ -256,8 +298,8 @@ class CalciumSteps {
         float[] m = found ? (float[]) respPic.getProcessor().getPixels() : null
         int[] rgb = new int[w * h]
         for (int i = 0; i < rgb.length; i++) {
-            int gv = (int) Math.max(0, Math.min(255, Math.round(g[i] / SHOW_MAX * 255)))
-            int rv = (int) Math.max(0, Math.min(255, Math.round((g[i] - BRIGHT_MIN) / (BRIGHT_MAX - BRIGHT_MIN) * 255)))
+            int gv = (int) Math.max(0, Math.min(255, Math.round(g[i] / scaled(SHOW_MAX) * 255)))
+            int rv = (int) Math.max(0, Math.min(255, Math.round((g[i] - scaled(BRIGHT_MIN)) / (scaled(BRIGHT_MAX) - scaled(BRIGHT_MIN)) * 255)))
             int mv = m == null ? 0 : (int) Math.max(0, Math.min(255, Math.round((m[i] - RESP_MIN) / (RESP_MAX - RESP_MIN) * 255)))
             rgb[i] = (Math.min(255, rv + mv) << 16) | (gv << 8) | mv
         }
@@ -385,9 +427,9 @@ class CalciumSteps {
     void stopBlind() { blind = false }
     String blindBasis() { return "Before the response, blind (frames " + blindFirst + "-" + blindLast + ")" }
     String blindRecipe() {
-        return "shown to it twice, from 0 to " + levels(BLIND_CAP) + " and from 0 to " + levels(BLIND_CAP_HIGH) + " gray levels with brighter pixels capped; all outlines from the first picture are kept, and an outline from the second is added when it shares less than " + (int) Math.round(BLIND_MERGE_OVERLAP * 100) + " % of the smaller outline's area with every outline from the first"
+        return "shown to it twice, from 0 to " + levels(scaled(BLIND_CAP)) + " and from 0 to " + levels(scaled(BLIND_CAP_HIGH)) + " gray levels with brighter pixels capped; all outlines from the first picture are kept, and an outline from the second is added when it shares less than " + (int) Math.round(BLIND_MERGE_OVERLAP * 100) + " % of the smaller outline's area with every outline from the first"
     }
-    static String levels(double v) { return v == Math.rint(v) ? String.valueOf((long) v) : String.valueOf(v) }
+    static String levels(double v) { double r = Math.rint(v * 100d) / 100d; return r == Math.rint(r) ? String.valueOf((long) r) : String.valueOf(r) }
     /** Shows a picture (the all-frames picture, or a baseline picture) in the red and green channels of the colour picture. */
     void showPicture(float[] picture) {
         for (int c = 1; c <= 2; c++) { float[] target = (float[]) colourPic.getStack().getPixels(c); System.arraycopy(picture, 0, target, 0, target.length) }
@@ -539,8 +581,8 @@ class CalciumSteps {
         }
         String title = movie.getTitle(); int dot = title.lastIndexOf("."); if (dot > 0) title = title.substring(0, dot)
         ImagePlus res = new ImagePlus(title + "_background_corrected", out)
-        res.setCalibration(movie.getCalibration().copy()); res.setDisplayRange(0, SHOW_MAX)
-        say("Background-corrected movie (32-bit copy): for every frame, a smooth background picture made only from empty glass (the background pixels of the cells plus the same kind of pixels around a 48-pixel grid; Gaussian weights, sigma " + MAP_SIGMA + " px) was subtracted. Shown 0-" + SHOW_MAX + ". The tables use each cell's own background pixels, so Multi Measure on this movie gives close but not identical numbers.")
+        res.setCalibration(movie.getCalibration().copy()); res.setDisplayRange(0, scaled(SHOW_MAX))
+        say("Background-corrected movie (32-bit copy): for every frame, a smooth background picture made only from empty glass (the background pixels of the cells plus the same kind of pixels around a 48-pixel grid; Gaussian weights, sigma " + MAP_SIGMA + " px) was subtracted. Shown 0-" + scaled(SHOW_MAX) + ". The tables use each cell's own background pixels, so Multi Measure on this movie gives close but not identical numbers.")
         return res
     }
 
@@ -557,19 +599,21 @@ class CalciumSteps {
         int[] px = pixelsOf(roi); int a = px.length
         if (a == 0) return [4d, 0d, 0d, 0d, 0d, 0d, 0d, 0d] as double[]
         boolean[] near = new boolean[w * h]; for (int i : pixelsOf(RoiEnlarger.enlarge(roi, 3))) near[i] = true
+        // every gray-level number of the grades, for this recording's brightness (see SCALE_REFERENCE); with scale 1 they are as written
+        double brightAbove = scaled(BRIGHT_ABOVE), suggestBright = scaled(SUGGEST_BRIGHT), likelyContrast = scaled(LIKELY_CONTRAST), someContrast = scaled(0.2d), ownRise = scaled(0.5d), ringFloor = scaled(0.05d)
         double s = 0, sr = 0; int nb = 0; boolean edge = false
-        for (int i : px) { s += pic[i]; if (pic[i] > BRIGHT_ABOVE) nb++; if (rise != null) sr += rise[i]; int x = i % w, y = (int) (i / w); if (x <= 1 || y <= 1 || x >= w - 2 || y >= h - 2) edge = true }
+        for (int i : px) { s += pic[i]; if (pic[i] > brightAbove) nb++; if (rise != null) sr += rise[i]; int x = i % w, y = (int) (i / w); if (x <= 1 || y <= 1 || x >= w - 2 || y >= h - 2) edge = true }
         double mean = s / a, brightShare = nb / (double) a, riseIn = sr / a
         double ringSum = 0, ringRise = 0; int nr = 0
         for (int i : pixelsOf(RoiEnlarger.enlarge(roi, 12))) if (!near[i]) { ringSum += pic[i]; if (rise != null) ringRise += rise[i]; nr++ }
         double contrast = nr > 0 ? mean - ringSum / nr : 0, riseRing = nr > 0 ? ringRise / nr : 0
-        boolean own = rise != null && riseIn > 0.5d && riseIn > 1.25d * Math.max(riseRing, 0.05d)
+        boolean own = rise != null && riseIn > ownRise && riseIn > 1.25d * Math.max(riseRing, ringFloor)
         int g = 2
-        boolean precip = mean > SUGGEST_BRIGHT || brightShare >= 0.25d
+        boolean precip = mean > suggestBright || brightShare >= 0.25d
         if (precip) g = 3
         else {
-            if (brightShare < 0.02d && contrast > 0.2d && !edge && mean <= BRIGHT_ABOVE) g = 1
-            if (own && brightShare < 0.10d && mean <= BRIGHT_ABOVE) g = 0
+            if (brightShare < 0.02d && contrast > someContrast && !edge && mean <= brightAbove) g = 1
+            if (own && brightShare < 0.10d && mean <= brightAbove) g = 0
         }
         // Wider "likely" (2026.11.20.20). A cell-sized outline that stands out from its surroundings and is not bright on average is
         // likely a cell even with bright parts inside. Measured 20 Nov 2026 on the blind suggestions of four audited recordings
@@ -577,7 +621,7 @@ class CalciumSteps {
         // 53 % of the outlines that are cells; with this rule 472, 72 % and 80 %. It re-grades outlines that were unsure (a bright dot
         // inside, or contrast between 0.2 and 0.3 is NOT enough: contrast must exceed LIKELY_CONTRAST) and outlines that were "very
         // bright" only for their share of bright pixels. An outline brighter than BRIGHT_ABOVE on average stays as it was.
-        if (g >= 2 && mean <= BRIGHT_ABOVE && a >= LIKELY_MIN_AREA && contrast > LIKELY_CONTRAST && brightShare < LIKELY_BRIGHT_SHARE && !edge) g = 1
+        if (g >= 2 && mean <= brightAbove && a >= LIKELY_MIN_AREA && contrast > likelyContrast && brightShare < LIKELY_BRIGHT_SHARE && !edge) g = 1
         // An outline that rises on its own at the stimulus is a cell even when part of it is very bright: precipitate does not
         // respond. Before 2026.11.20.9 such cells were graded unsure or precipitate and left out by "Accept likely" (on P3 Run2,
         // 17 of 58 clearly responding areas had no chosen cell; with this rule 6, of which 4 lie at the picture's edge). The rise must also be at least 5 % of the outline's brightness, so
@@ -625,15 +669,15 @@ class CalciumSteps {
     /** The response-assisted picture, used once by the sensitivity check after blind selection. */
     ImagePlus responseOutlinePicture() { return outlinePicture(true) }
     /** A picture Cellpose gets in blind mode, in 0..1: the frames before the response only, never the response, from 0 to cap gray levels
-     *  with brighter pixels capped (BLIND_CAP and BLIND_CAP_HIGH; see blindOutlinesToAdd). For detection only; measurements are
+     *  with brighter pixels capped (BLIND_CAP and BLIND_CAP_HIGH, each times the recording's brightness scale; see blindOutlinesToAdd). For detection only; measurements are
      *  made on the raw movie. */
-    float[] blindDetectionPicture() { return blindDetectionPicture(BLIND_CAP) }
+    float[] blindDetectionPicture() { return blindDetectionPicture(scaled(BLIND_CAP)) }
     float[] blindDetectionPicture(double cap) {
         float[] v = new float[blindPic.length]
         for (int i = 0; i < v.length; i++) v[i] = (float) Math.max(0d, Math.min(1d, blindPic[i] / cap))
         return v
     }
-    ImagePlus blindOutlinePicture() { return blindOutlinePicture(BLIND_CAP) }
+    ImagePlus blindOutlinePicture() { return blindOutlinePicture(scaled(BLIND_CAP)) }
     ImagePlus blindOutlinePicture(double cap) {
         float[] g = blindDetectionPicture(cap); int[] rgb = new int[w * h]
         for (int i = 0; i < rgb.length; i++) rgb[i] = ((int) Math.round(g[i] * 255)) << 8
@@ -708,7 +752,7 @@ class CalciumSteps {
         float[] m = withResponse && found ? (float[]) respPic.getProcessor().getPixels() : null
         int[] rgb = new int[w * h]
         for (int i = 0; i < rgb.length; i++) {
-            int gv = (int) Math.max(0, Math.min(255, Math.round(g[i] / SHOW_MAX * 255)))
+            int gv = (int) Math.max(0, Math.min(255, Math.round(g[i] / scaled(SHOW_MAX) * 255)))
             int mv = m == null ? 0 : (int) Math.max(0, Math.min(255, Math.round((m[i] - RESP_MIN) / (RESP_MAX - RESP_MIN) * 255)))
             rgb[i] = (mv << 16) | (gv << 8) | mv
         }
@@ -842,7 +886,7 @@ class CalciumSteps {
         }
         new File(prefix + "summary_per_cell.csv").text = sm.toString()
         // check picture: all-frames picture, cells yellow, background blue
-        ImageProcessor base = allPic.getProcessor().duplicate(); base.setMinAndMax(0, SHOW_MAX)
+        ImageProcessor base = allPic.getProcessor().duplicate(); base.setMinAndMax(0, scaled(SHOW_MAX))
         ImagePlus chk = new ImagePlus("check", base.convertToByte(true).convertToRGB())
         Overlay ov = new Overlay(); ov.add(blueLayer(bg, -1))
         for (Roi c : cells) { Roi r = (Roi) c.clone(); r.setPosition(0); r.setStrokeColor(Color.yellow); r.setFillColor(null); ov.add(r) }
@@ -857,7 +901,7 @@ class CalciumSteps {
         if (lastDim > 0) say(lastDim + " cells are not brighter than their own background in frames 1-20. Step 4 retains their registered records and reports technical exclusions separately from nonresponders.")
         say("Compatibility export for_SimpleCa_every_cell_kept.csv adds constants to " + lastLifted + " dim traces. These offsets alter fractional response thresholds. Do not use this export for fractional amplitudes or responder percentages. Step 4 uses full-precision, unlifted fluorescence.")
         String summary = nc + " cells measured on " + n + " frames; background found for " + (nc - none) + (none > 0 ? " (" + none + " cells had too little empty space nearby: their corrected column is empty)" : "")
-        say("Background for each cell: band from " + GAP + " to " + REACH + " pixels outside the ROI, without other ROIs (+" + ROI_MARGIN + " px) and without pixels brighter than " + BRIGHT_ABOVE + " gray levels in the all-frames picture (+" + BRIGHT_GROW + " px); the darkest " + Math.round(100 * KEEP_DARKEST) + " % of those pixels are used, ranked in the all-frames picture, where the uneven lamp light is already removed (rule changed 19 Nov: ranking on raw brightness picked one side of each cell).")
+        say("Background for each cell: band from " + GAP + " to " + REACH + " pixels outside the ROI, without other ROIs (+" + ROI_MARGIN + " px) and without pixels brighter than " + scaled(BRIGHT_ABOVE) + " gray levels in the all-frames picture (+" + BRIGHT_GROW + " px); the darkest " + Math.round(100 * KEEP_DARKEST) + " % of those pixels are used, ranked in the all-frames picture, where the uneven lamp light is already removed (rule changed 19 Nov: ranking on raw brightness picked one side of each cell).")
         log.removeAll { String s -> s.startsWith("Cells at the picture's edge") }      // only the latest measurement's choice stays in the record
         if (edgeNote != "") say(edgeNote)
         say("Measured on the original movie: mean gray value of every cell and of its background, every frame. corrected = raw - background.")
@@ -928,7 +972,7 @@ class CalciumSensitivity {
 
 /** Release lookup sends no recording data. Installation requires an explicit button click. */
 class CalciumRelease {
-    static final String VERSION = "2026.11.25.1"
+    static final String VERSION = "2026.12.14.1"
     static final String REPOSITORY = "https://github.com/samgillman/fiji-calcium-plugin"
     static final String API = "https://api.github.com/repos/samgillman/fiji-calcium-plugin/releases/latest"
     // Download names. They stay as they are: installed copies of earlier versions look for exactly these.
@@ -8033,8 +8077,9 @@ def suggest = { CalciumOutlineTask task = new CalciumOutlineTask(progress: { p, 
     def dir = comparison != null ? (File) comparison.dir : new File(outDir, blindRun ? "automatic_outlines_blind" : "automatic_outlines"); dir.mkdirs()
     // Blind: Cellpose runs on two pictures, 0 to BLIND_CAP and 0 to BLIND_CAP_HIGH gray levels, each in its own folder, and the
     // outlines are combined (CalciumSteps.blindOutlinesToAdd). Otherwise one picture, in dir.
+    def brightnessScale = { -> def k = steps.scale; (k instanceof Number && ((Number) k).doubleValue() > 0d) ? ((Number) k).doubleValue() : 1d }   // 1 for a recording as dim as those the settings were chosen on
     def blindPicture = { int i ->
-        double cap = i == 0 ? CalciumSteps.BLIND_CAP : i == 1 ? CalciumSteps.BLIND_CAP_HIGH : CalciumSteps.BLIND_CAP_MID; String lv = CalciumSteps.levels(cap)
+        double cap = (i == 0 ? CalciumSteps.BLIND_CAP : i == 1 ? CalciumSteps.BLIND_CAP_HIGH : CalciumSteps.BLIND_CAP_MID) * brightnessScale.call(); String lv = CalciumSteps.levels(cap)
         [label: "picture " + (i + 1) + " (0-" + lv + " gray levels)", part: "Blind picture " + (i + 1) + (i < 2 ? " of 2" : ", with a graphics chip") + " (0-" + lv + " gray levels)", shown: "0 to " + lv,
          dir: new File(dir, "picture_" + (i + 1) + "_shown_0_to_" + lv + "_gray_levels"), pic: steps.blindOutlinePicture(cap)] }
     def runs = blindRun ? (0..1).collect(blindPicture)
@@ -8043,7 +8088,7 @@ def suggest = { CalciumOutlineTask task = new CalciumOutlineTask(progress: { p, 
     def chip = { -> System.getProperty("calcium.steps.pretend_no_gpu") != null ? "CPU" : System.getProperty("calcium.steps.pretend_gpu") != null ? "GPU" : Prefs.get("calcium.steps.cellpose_gpu." + Integer.toHexString(py.hashCode()), "") }
     boolean thirdPlanned = blindRun && chip.call() == "GPU"
     if (thirdPlanned) runs << blindPicture(2)
-    def pictureNoteOf = { -> blindRun ? steps.blindBasis() + ". Pictures for Cellpose: " + steps.blindRecipe() + (runs.size() > 2 ? "; a third picture, from 0 to " + CalciumSteps.levels(CalciumSteps.BLIND_CAP_MID) + " gray levels, adds outlines by the same rule against the outlines kept so far (run because Cellpose uses a graphics chip here)" : "") + "; no response channel. Folders: " + runs.collect { ((File) it.dir).getName() }.join(", ") + ".\n" : "" }
+    def pictureNoteOf = { -> blindRun ? steps.blindBasis() + ". Pictures for Cellpose: " + steps.blindRecipe() + (runs.size() > 2 ? "; a third picture, from 0 to " + CalciumSteps.levels(CalciumSteps.BLIND_CAP_MID * brightnessScale.call()) + " gray levels, adds outlines by the same rule against the outlines kept so far (run because Cellpose uses a graphics chip here)" : "") + "; no response channel. Folders: " + runs.collect { ((File) it.dir).getName() }.join(", ") + ".\n" : "" }
     String pictureNote = pictureNoteOf.call()
     if (blindRun) new File(dir, "detection_picture.txt").setText(pictureNote, "UTF-8")
     // One Cellpose run on one picture, in that picture's folder. Saved outlines are reused when the saved picture matches.
@@ -8233,7 +8278,7 @@ def suggest = { CalciumOutlineTask task = new CalciumOutlineTask(progress: { p, 
     task.succeeded = true
     if (!blindRun) return got.size() + " suggestions; " + how
     boolean three = runs.size() > 2
-    task.settings = (three ? "Three" : "Two") + " pictures of the frames before the response (0-" + CalciumSteps.levels(CalciumSteps.BLIND_CAP) + (three ? ", 0-" : " and 0-") + CalciumSteps.levels(CalciumSteps.BLIND_CAP_HIGH) + (three ? " and 0-" + CalciumSteps.levels(CalciumSteps.BLIND_CAP_MID) : "") + " gray levels)"
+    task.settings = (three ? "Three" : "Two") + " pictures of the frames before the response (0-" + CalciumSteps.levels(CalciumSteps.BLIND_CAP * brightnessScale.call()) + (three ? ", 0-" : " and 0-") + CalciumSteps.levels(CalciumSteps.BLIND_CAP_HIGH * brightnessScale.call()) + (three ? " and 0-" + CalciumSteps.levels(CalciumSteps.BLIND_CAP_MID * brightnessScale.call()) : "") + " gray levels)"
     def took = results.collect { (it.how =~ /^Cellpose took (\d+) s/) }.collect { it.find() ? it.group(1) : null }
     String shortHow = took.every { it != null } ? "Cellpose took " + (three ? took[0] + " s, " + took[1] + " s and " + took[2] : took.join(" s and ")) + " s" + (task.device ? " (" + task.device + ")" : "") :
         results.every { it.how.startsWith("the outlines made earlier") } ? "the outlines made earlier for this recording were used again" :
@@ -8471,7 +8516,7 @@ go.addActionListener({ e ->
             def summary = steps.measureAndSave(cells, names, outDir.getPath() + File.separator + base + "_")
             if (chosenRows != null) CalciumCsv.write(new File(outDir, base + '_cells_chosen_blind_or_after_response.csv'), chosenRows)
             if (corrected != null && saveMovie.isSelected()) IJ.saveAsTiff(corrected, outDir.getPath() + File.separator + base + "_background_corrected_movie.tif")
-            if (corrected != null && !testGui) { corrected.show(); corrected.setSlice(Math.min(steps.n, steps.found ? steps.p0 + 5 : 1)); corrected.setDisplayRange(0, CalciumSteps.SHOW_MAX); corrected.updateAndDraw() }
+            if (corrected != null && !testGui) { corrected.show(); corrected.setSlice(Math.min(steps.n, steps.found ? steps.p0 + 5 : 1)); corrected.setDisplayRange(0, steps.scaled(CalciumSteps.SHOW_MAX)); corrected.updateAndDraw() }
             IJ.log(summary); IJ.log("Saved in: " + outDir.getPath()); IJ.log("Step 4 uses full-precision unlifted fluorescence: " + base + "_gray_values_background_corrected_native.csv")
             File registryFile=new File(outDir,base+'_roi_registry.csv')
             Map selectionByCell=chosenBlind==null?null:chosenBlind.collectEntries{id,blindly->[id,blindly?steps.blindBasis():'Added after the response or all frames were shown (blind frames '+steps.blindFirst+'-'+steps.blindLast+')']}
