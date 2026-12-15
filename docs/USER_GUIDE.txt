@@ -1,5 +1,5 @@
 Ca²⁺ IMAGING (WANG LAB)
-A plugin for Fiji / ImageJ: calcium imaging, cells step by step.  Version 2026.12.14.1.
+A plugin for Fiji / ImageJ: calcium imaging, cells step by step.  Version 2026.12.14.3.
 
 STEP 4 — LOCAL SIMPLECA ANALYSIS
 After Measure and save, press Open analysis page. Step 4 opens as a page in your browser, served
@@ -275,7 +275,7 @@ and counted by the plugin.
               on. A review file that does not match its analysis is not used and there is no mark
               button. With a cell selected, both views say why, and that the file must be moved out
               of the folder to review that analysis again.
-  Automatic   Mark possible passing objects as not responders: a tick box under Advanced on the page,
+  Automatic   Mark possible passing objects as not responders: a tick box under More settings on the page,
               in the card Review marks on the Protocol tab in the Fiji window, off at first. It is a
               setting of the analysis; the engine never sees it. The page keeps it with the
               recording's other settings; the Fiji window keeps it while the window is open. With it
@@ -316,7 +316,10 @@ from the raw file to a table of gray values per cell:
          offers the frames and you confirm them: they end 25 frames before the rise it finds, or at
          frame 60 when it finds no response, and they leave out frames at the start in which the
          field moved. They need not end where the stimulus was added (a drug can reach the chamber
-         long before most cells respond); Step 4 asks for that separately. The picture, the suggested
+         long before most cells respond); Step 4 asks for that separately. Step 4 opens with the
+         stimulus after the last frame you confirmed and the baseline on the last 20 of them, as a
+         placeholder: set it to when the stimulus was added. It does not take the stimulus frame of
+         another recording while frames were confirmed for this one. The picture, the suggested
          outlines and their grades then come from those frames only; the response is never shown,
          traces are hidden while choosing, and no suggestion is graded "responds". The frames end
          before the main response. A few cells can respond briefly inside them (1 to 4 cells per
@@ -550,9 +553,18 @@ All of it uses Fiji's ordinary commands; the same steps can be done by hand from
                        taken to follow their last frame (more than 30 frames: the last 20 are the resting
                        baseline). Otherwise the frames before the rise the plugin found. The settings
                        last used for a recording are filled in again next time (step4_last_settings.json).
-  Step 4 page          The plot opens on the Average: the mean trace (with SEM) of all cells, or of the
-                       group chosen under Show, and nothing else. The buttons above it switch to
-                       "One cell + average" or "Responders vs non-responders".
+  Step 4 page          The first screen shows what an analysis needs: the timing, Run analysis, the
+                       result, the picture with its View and playback, and the plot with its four
+                       views. "View options" on the picture opens the outline, cell number and zoom
+                       controls. "Plot options" opens All traces, Thresholds, Signal and the Y axis.
+                       "More settings" under Timing holds the labels for the output, recorded
+                       timestamps, the rule type and protocol file, diagnostic files and review
+                       marks. Each stays open or closed as you left it.
+                       The plot opens on "Responders vs non-responders": the average of the cells
+                       that responded against the average of those that did not. "Average" is the
+                       mean trace (with SEM) of all cells, or of the group chosen under Show, and
+                       nothing else. With no cell selected the plot shows whichever of the two was
+                       shown last. "One cell + average" shows the selected cell.
                        Signal: dF/F0, gray levels above background, or raw gray values (not corrected).
                        Cell box: empty (no cell selected; the page opens that way) or a cell. Type its
                        name, or its number and Enter, or pick it from the list, or click the cell in
@@ -560,7 +572,8 @@ All of it uses Fiji's ordinary commands; the same steps can be done by hand from
                        or Esc outside a box. Esc while typing in the box puts back the open cell.
                        Esc in the mark form closes it and keeps the cell.
                        A double-click on the picture shows all of it and keeps the cell.
-                       With a cell selected the plot shows that cell over the average, with its required
+                       With a cell selected the plot shows that cell over the average ("Responders vs
+                       non-responders" stays when it was chosen with its button), with its required
                        rise as a dashed line. Thresholds adds the threshold that did not set the required
                        rise (the minimum rise or the noise threshold) and the baseline mean. Every line and
                        band is named once, in the legend; the plot itself carries one word, "stimulus".
@@ -572,7 +585,8 @@ All of it uses Fiji's ordinary commands; the same steps can be done by hand from
                        marked) or Plain (every outline white; excluded and unscorable cells stay
                        dashed). Number cells writes each cell's number in its outline. Saved pictures
                        and frames follow both.
-                       Zooming the picture: + and - on its top left corner, with the zoom level between
+                       Zooming the picture (the buttons are there with View options open, and whenever
+                       the picture is zoomed in): + and - on its top left corner, with the zoom level between
                        them; Whole picture; and Zoom to region (then drag a rectangle; Esc cancels;
                        Shift + drag does the same). With the pointer on the picture the keys +, - and 0
                        do the same, and a pinch or Ctrl or Cmd + scroll zooms about the pointer. Zoomed
