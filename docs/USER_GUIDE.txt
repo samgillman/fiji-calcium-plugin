@@ -1,5 +1,5 @@
 Ca²⁺ IMAGING (WANG LAB)
-A plugin for Fiji / ImageJ: calcium imaging, cells step by step.  Version 2026.11.25.1.
+A plugin for Fiji / ImageJ: calcium imaging, cells step by step.  Version 2026.12.14.1.
 
 STEP 4 — LOCAL SIMPLECA ANALYSIS
 After Measure and save, press Open analysis page. Step 4 opens as a page in your browser, served
@@ -468,6 +468,20 @@ All of it uses Fiji's ordinary commands; the same steps can be done by hand from
   All-frames picture   Image > Stacks > Z Project (Sum Slices, all frames); Process > Math > Divide by
                        the number of frames; Process > Subtract Background (rolling ball 150);
                        Process > Filters > Gaussian Blur (sigma 1.5); shown 0 to 8.
+  Brightness scale     The gray levels on this page (shown 0 to 8, very bright above 8 or 12, the
+                       pictures for Cellpose 0-2, 0-4 and 0-8, contrast 0.2 and 0.3, rise 0.5) were
+                       chosen on recordings whose cells are a few gray levels above their background.
+                       Each recording gets one number, its brightness scale, and all of these gray
+                       levels are multiplied by it. It comes from the all-frames picture: the gray
+                       level that 90 % of its pixels stay below. Up to 8.5 the scale is 1 and nothing
+                       changes (all thirteen recordings of 18 Nov 2026: 2.3 to 8.3). Above 8.5 the scale
+                       is that gray level divided by 4.4, rounded to one decimal: a recording at 39
+                       gets 8.9, so it is shown 0 to 71 and Cellpose gets 0-17.8, 0-35.6 and 0-71.2.
+                       The log and the saved record give the scale ("Brightness scale: 8.9 ...").
+                       Sizes in pixels, shares, ratios and Step 4 are not scaled. Measurements are
+                       not scaled either: the tables hold raw gray values minus each cell's
+                       background. The scale does decide which pixels may be background: those not
+                       brighter than 8 x scale in the all-frames picture.
   Response             The movie is cut into 24 x 24 pixel squares. If at least 5 % of the squares
                        step up in brightness within the same 15 frames, that moment is taken as the
                        response. Response picture = 20 frames around the peak divided by 20 frames
@@ -475,6 +489,7 @@ All of it uses Fiji's ordinary commands; the same steps can be done by hand from
                        the colour picture simply has no magenta.
   Colour picture       green = all-frames picture (0 to 8); red = the same picture shown 10 to 30, so
                        only very bright objects get red and turn yellow; magenta = response picture.
+                       (All three gray levels times the brightness scale.)
   Blind picture        The same steps as the all-frames picture on the frames before the response only
                        (Z Project Sum Slices of those frames, Divide, Subtract Background 150, Gaussian
                        Blur 1.5). Cellpose runs twice on it, never on the response: once shown from
@@ -483,7 +498,9 @@ All of it uses Fiji's ordinary commands; the same steps can be done by hand from
                        keeps the brighter cells whole. Every outline from the 0-2 picture is kept. An
                        outline from the 0-8 picture is added when it shares less than 10 % of the
                        smaller outline's area with every 0-2 outline. Suggestions are graded on the
-                       pre-stimulus picture (size, brightness, contrast).
+                       pre-stimulus picture (size, brightness, contrast). In a brighter recording
+                       the three pictures are 0-2, 0-4 and 0-8 times its brightness scale, and their
+                       folders are named after the gray levels used.
                        With a graphics chip Cellpose also gets a third picture, shown 0-4 gray
                        levels; its outlines are added by the same rule against the outlines kept so
                        far (four audited recordings: 567 of 837 audited cells get an outline instead
@@ -652,7 +669,8 @@ rise more than their surroundings are graded "responds". Dim, smooth outlines th
 their surroundings are graded "likely a cell". So is, since 2026.11.20.20, a cell-sized outline
 (500 pixels or more) that stands out by more than 0.3 gray levels, is not brighter than 8 gray
 levels on average and has less than 60 % very bright pixels: a cell with a bright dot or bright
-patches inside. The rest are "unsure".
+patches inside. The rest are "unsure". In a recording with a brightness scale above 1, every gray
+level of these rules is multiplied by the scale (see Brightness scale).
 On the blind suggestions of four audited recordings (837 audited cells) "Accept likely" took the
 outlines of 232 audited cells before this rule and 360 with it; 73 % of the outlines it accepted
 were on audited cells before, 71 % now. So about three in ten accepted outlines are still not
