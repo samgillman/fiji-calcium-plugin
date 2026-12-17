@@ -355,8 +355,12 @@ from the raw file to a table of gray values per cell:
        - All frames: the average of all frames, which includes the frames after the stimulus.
        - All frames with the response in magenta: dim cells are then found only if they respond,
          which raises % responding. Use it for the size or timing of responses, not for % responding.
-     In Step 2, Picture switches between All frames, Before response (blind; it asks which frames)
-     and Response (the response in magenta). The line under the switch says which is on.
+     In Step 2, Picture switches between All frames, Before response (blind; it asks which frames),
+     Gray and Response (the response in magenta). Gray shows the same frames before the response in
+     gray on a square-root scale, from 0 to the gray level that 99.9 % of its pixels stay below, so
+     the borders of bright cells that touch and dim cells beside bright ones are easier to see than
+     in green. It stays blind and is a view only: nothing that is measured, graded or saved changes.
+     Before response goes back to the colours. The line under the switch says which is on.
      The way cells were chosen is recorded with every measurement. "Before the response, blind" is recorded
      only if nothing of the response (magenta, a trace, Step 4) was shown before the outlines were
      final; outlines changed after that are recorded as not blind.
@@ -417,13 +421,14 @@ HOW TO USE IT
              thin cyan     likely a cell (not bright on average, brighter than its surroundings)
              grey dashes   unsure
              red           very bright: probably precipitate
+             violet        thin strip: no circle with a radius of 7 pixels fits inside (dash and dot)
          Move the mouse over an outline to read the measurements behind its grade and to see its
-         gray value over time. "Accept likely" takes every cyan outline at once; go
-         through them afterwards and remove the wrong ones. When no cyan outline is left, the
+         gray value over time. "Accept likely" takes every cyan outline at once (never a violet
+         one); go through them afterwards and remove the wrong ones. When no cyan outline is left, the
          same button reads "Accept unsure too (12)" with the number of grey dashed outlines
          still offered. It asks once, then takes them all; Undo takes them all back. Use it
          in a dense, bright dish where most dashed outlines are cells, and look through them
-         afterwards. Red outlines are never taken in one go: click the ones that are cells.
+         afterwards. Red and violet outlines are never taken in one go: click the ones that are cells.
        - Cells taken with Accept likely or Accept unsure too are YELLOW: "not yet checked". Nobody
          has looked at them one by one, and the saved tables say so (first pass). A cell you click
          or draw is white: a person chose it. Measuring is never held back by yellow cells.
@@ -588,14 +593,37 @@ All of it uses Fiji's ordinary commands; the same steps can be done by hand from
                        (picture_1_shown_0_to_2_gray_levels, picture_2_shown_0_to_8_gray_levels and,
                        with a graphics chip, picture_3_shown_0_to_4_gray_levels) with
                        the picture, Cellpose's outlines and messages; detection_picture.txt (how many
-                       outlines came from each picture); ..._suggestions_rois.zip (all suggestions,
-                       named as in the table); and the table, whose last column says which picture
-                       each suggestion came from.
+                       outlines came from each picture, the share of each picture at its cap and the
+                       order they were merged in); ..._suggestions_rois.zip (all suggestions, named
+                       as in the table); and the table, whose second-to-last column says which
+                       picture each suggestion came from and whose last column is the radius of the
+                       widest circle that fits inside it (see thin strips under HOW THE SUGGESTIONS
+                       ARE GRADED).
                        Tested on four ATP recordings of 18 Nov 2026: of the response-assisted outlines
                        that could be cells, the two pictures together found 68 / 95 / 55 / 62 %
                        (C2 Run1 / C3 Run2 / P2 Run1 / P3 Run2), against 46 / 94 / 34 / 50 % with 0-2
                        alone and 57 / 86 / 45 / 36 % with 0-8 alone. No single cap was best on all
                        four. The cost is 25-55 % more suggestions to review.
+                       Order of the merge: with a brightness scale of 1 the order is the one above
+                       (0-2, then 0-8, then 0-4), chosen on the recordings of 18 Nov 2026. With a
+                       scale above 1 the least clipped picture comes first: the one with the
+                       smallest share of pixels at its cap (255 in the saved picture) keeps all its
+                       outlines, and each other picture, by increasing share, adds an outline when it
+                       shares less than 10 % of the smaller outline's area with every outline kept
+                       before it. A higher cap always clips fewer pixels, so the order is then 0-8,
+                       0-4, 0-2 times the scale. detection_picture.txt and the log give each
+                       picture's share and the order used. On the six dishes of 14 Dec 2026 with a
+                       scale above 1 (2.5 to 9.6) the 0-2 picture had 31 to 49 % of its pixels at
+                       its cap, and keeping all its outlines first cut crowded areas into a mosaic
+                       of straight borders. With the least clipped first, 55 of the 60 cells marked
+                       by hand in one patch of Pro 2 capsaicin got an outline that overlaps them by
+                       half or more, against 47; 37 of 396 spots that brighten with ionomycin were
+                       in no outline, against 104 (Pro 1 capsaicin: 63 of 387, against 130); 57
+                       outlines lay on the dark gaps between cells, against 127; and each dish got
+                       10 to 88 more suggestions (3.5 to 18.8 %). On the recordings of 18 Nov 2026
+                       (scale 1) the 0-2 picture clips 15 to 68 %, and the least clipped first
+                       there would give 719 of the 996 cells the reviewers chose such an outline,
+                       against 853: so the order changes only with a scale above 1.
   Order in Step 2      The blue "Next:" line at the top of Step 2 always names the one thing to do:
                        Suggest cells, Accept likely, click the dashed outlines that are cells (or
                        take them all with Accept unsure too), then
@@ -623,7 +651,8 @@ All of it uses Fiji's ordinary commands; the same steps can be done by hand from
   Show                 One switch per kind drawn on the picture (your cells, likely a cell, unsure,
                        background, precipitate?, responds). Click one to hide or show that kind;
                        double-click to see only that kind (again for everything). "not checked" (the
-                       yellow cells) is in the row while there are any; "not cells" (the outlines you
+                       yellow cells) is in the row while there are any; "thin strip?" (violet) while
+                       there are suggestions flagged as thin strips; "not cells" (the outlines you
                        refused, off at first) once you have refused one.
   The four actions     Suggest cells, Accept likely, Add cells that respond... and Continue to measure keep
                        their places. The blue one is the next to press; a gray one cannot be pressed now.
@@ -784,9 +813,9 @@ reviewers accepted as cells was: responds 83 %, likely 80 %, unsure 41 %, probab
 So the grades help, but about one in five cyan outlines is still not a cell. You decide.
 "Accept unsure too" takes every unsure outline still offered at once: not the ones at the edge
 while "Leave out cells at the picture's edge" is ticked, not one that overlaps a cell you
-already have, and never the ones graded "very bright: probably precipitate". In the four
-recordings above about 4 in 10 unsure outlines were cells, so there it would add more wrong
-outlines than right ones. In the dense dishes of 14 Dec 2026 (16 recordings, 1451 unsure
+already have, and never the ones graded "very bright: probably precipitate" or flagged as thin
+strips. In the four recordings above about 4 in 10 unsure outlines were cells, so there it would add
+more wrong outlines than right ones. In the dense dishes of 14 Dec 2026 (16 recordings, 1451 unsure
 outlines taken, not reviewed one by one) most of them behaved as cells do: in the two NGF
 dishes of one group 64 of 90 and 78 of 92 of them responded to ionomycin, against 100 of 142
 and 160 of 176 of the likely ones. They are dimmer, though: 345 of the 1451 had no resting
@@ -795,6 +824,18 @@ and with capsaicin 29 of 285 of them responded against 36 of 642 likely ones. So
 changes a result: look through them afterwards. The log of Measure and save says how many of
 the measured cells were suggestions of each grade, so a set taken this way can be told from
 one clicked one by one.
+Thin strips: a suggestion inside which no circle with a radius of 7 pixels fits, a thin strip or a
+small speck, is flagged as a thin strip. The last column of the table of suggestions gives the
+radius of the widest circle that fits inside each one. A flagged suggestion is drawn violet with
+dashes and dots, keeps its grade, and the hover says why it is flagged. Accept likely and Accept
+unsure too never take it; one click takes it like any other suggestion, and Check one by one shows
+it. Outlines you draw or have taken are never flagged. The 7 pixels were set at 0.645 micrometres
+per pixel; a recording with another square pixel size in micrometres gets the same width in
+micrometres, and one without a size in micrometres gets 7 pixels. On the 13 recordings of 18 Nov
+2026 the thinnest of the 996 cells the reviewers chose had a radius of 9.9 pixels (median 20.2), and
+of the 3759 suggestions they were shown, 110 graded likely or unsure were under 7: they took none of
+them. On the eight dishes of 14 Dec 2026, 42 of 3017 suggestions are flagged (2 to 15 per dish), and
+the thinnest of the 60 cells marked by hand on Pro 2 capsaicin has a radius of 16.6 pixels.
 "Check one by one" is the way to look through them: each outline taken together is yellow until a
 person keeps, redraws or refuses it, and the registry records which cells a person checked. The
 grades only order the work; the person has the final word on every cell that is measured.
