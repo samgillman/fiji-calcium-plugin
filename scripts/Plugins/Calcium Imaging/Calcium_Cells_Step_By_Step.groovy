@@ -2297,16 +2297,20 @@ class CalciumMeasurement {
      *  CalciumOutlines.chosen). They are added at the end, after Selection_basis, so that every reader that finds its columns
      *  by name reads the table as before. */
     static final List<String> CHOSEN_COLUMNS=['Chosen_how','Suggestion_grade','Checked_by_person','Checked_how','Shape_changed']
-    static List registry(Roi[] accepted,Roi[] measured,int[] backgroundPixels,CalciumSteps steps,String selection,Map selectionByCell=null,Map chosenByCell=null) {
+    /** spotsByCell: outline ID -> the ionomycin spots inside it (CalciumSpots.countIn), or null when no spots were found. The
+     *  column comes last, and only with spots, so that a table without them is as before. */
+    static List registry(Roi[] accepted,Roi[] measured,int[] backgroundPixels,CalciumSteps steps,String selection,Map selectionByCell=null,Map chosenByCell=null,Map spotsByCell=null) {
         def measuredIds=measured.collect{idFor(it)}
         List header=['Cell','ROI_ID','Accepted','Included_in_measurement','Exclusion_reason','ROI_sha256','Area_pixels','Background_pixels','Near_edge','Selection_basis']
         if(chosenByCell!=null)header.addAll(CHOSEN_COLUMNS)
+        if(spotsByCell!=null)header.add('Ionomycin_spots')
         def rows=[header]
         accepted.each {roi->
             String id=idFor(roi);int index=measuredIds.indexOf(id);boolean included=index>=0
             List row=[id,id,true,included,included?'':'Edge exclusion policy',outlineHash(roi,id),roi.getContainedPoints().length,
                 included?backgroundPixels[index]:'',steps.nearEdge(roi),selectionByCell?.get(id)?:selection]
             if(chosenByCell!=null){Map c=(chosenByCell.get(id)?:[:]) as Map;row.addAll([c.how?:'',c.grade?:'',c.checked==true,c.checkedHow?:'',c.shape?:''])}
+            if(spotsByCell!=null)row.add(spotsByCell.containsKey(id)?spotsByCell.get(id):'')
             rows<<row
         }
         rows
@@ -2661,6 +2665,425 @@ class CalciumRise {
         if (k == 0) return 0d
         Arrays.sort(work, 0, k)
         return 1.4826d * work[(int) (k / 2)]
+    }
+}
+
+/** Ionomycin spots (17 Dec 2026). A second recording of the same field in which nearly every live cell brightens (ionomycin,
+ *  or KCl) shows where the cells are: about one bright spot per cell. The plugin opens that recording, checks that it shows
+ *  the same field, makes its rise picture and marks the places that rose most. The spots only help the person choose: they are
+ *  counted inside every outline, so that outlines holding no spot or two or more can be checked first, and a spot that lies in
+ *  no outline points to a cell without one. Nothing is added, removed or joined because of a spot, and no measurement uses them.
+ *   - Same field: the first BASE frames of each recording, reduced and with the smooth light taken off as for the movement check
+ *     (CalciumMotion.small), are compared at every shift up to 48 pixels (CalciumMotion.shift). The match is the correlation of
+ *     the two reduced pictures at the best shift. Measured 17 Dec 2026: the same field matched at 0.57 to 0.89 (ten pairs: seven
+ *     dishes of 14 Dec 2026, P1, P2 and C1 of 18 Nov 2026) and different fields at most 0.15 (21 pairs of recordings of different
+ *     dishes, and the two pairs of recordings that show different fields: 14 Dec GDNF Ctrl 2, 0.06, and 18 Nov P3, 0.03; 18 Nov P2
+ *     matched at 0.68 only 9 px away, at 0.39 in place). Below MATCH, or with the second recording more than SHIFT pixels away,
+ *     no spot is made. A smaller shift is taken off the spots, and spots that it moves off the picture are dropped. (Phase
+ *     correlation, tried first, gave a shift of 0, 0 for every pair, different dishes included: the camera's own pattern is in
+ *     every recording.)
+ *   - Frames: the plugin's own response finder (CalciumSteps.findResponseFrames) on the second recording gives the peak frames;
+ *     when it finds none, or a rise within frames 1-BASE, the WIDTH frames after frame BASE in which the brightest 1 % of the
+ *     24-pixel squares rise most are taken. Rise picture: the mean of those frames minus the mean of frames 1-BASE. When even
+ *     the brightest 1 % of the squares never rise above frames 1-BASE, no spot is made.
+ *   - Movement: when the field moved in the second recording (CalciumMotion, MOVED pixels or more) during frames 1-BASE or the
+ *     peak frames, no spot is made: the rise picture would show the movement instead of the cells.
+ *   - Spots: the rise picture minus its surroundings (Gaussian sigma SMALL minus sigma LARGE, the score), at most one local
+ *     maximum in every APART x APART pixels, kept when the score and the rise above what the background did (the rise picture
+ *     smoothed with sigma SMALL, minus the middle change of the dimmest 40 % of pixels of every 128-pixel block, as CalciumRise
+ *     takes "no change") are each more than TIMES their noise. The noise comes from frames 1-BASE (neighbouring frames differ by
+ *     noise only), so the rule follows the recording: dim and bright recordings alike. The second test leaves out cells that did
+ *     not respond but faded less than their surroundings, and the glass between fading cells.
+ *   - Two spots are one cell when the score dips by less than DIP on the straight line between them and they lie at most
+ *     JOIN_REACH pixels apart.
+ *  Calibrated 17 Dec 2026 on 14 Dec 2026 FSK + NGF Pro 2 (ionomycin recording 003, frames 108-127, 1 px left and 2 px up of the
+ *  capsaicin recording 002): 458 spots in the ionomycin picture, 13 of them on its last row or column, which the shift moves off
+ *  the picture: 445 spots, 392 at least 40 pixels from the edge; with the dip rule 429 and 378 cells (a check by hand with frames
+ *  106-125 and a fixed score of 1 gray level: 466 and 404 spots, with the dip rule 444 and 383). Of the 406 outlines reviewers
+ *  called a cell, 330 (81 %) hold a spot, 50 of them two or more; of the 50 called part of a cell, 24; of the 14 called debris,
+ *  1. The spots of two dim ATP recordings of 18 Nov 2026 (P2 Run1, P3 Run2), compared with the cells reviewed on the same
+ *  recordings: 49 of 73 and 61 of 101 cells with a clear rise hold a spot; the others rose less (median 1.3 and 1.7 gray levels,
+ *  against 3.1 and 2.7). A lower TIMES finds more of those and more spots where little rose (prototype, 5 times the noise: 60 of
+ *  73 and 69 of 101; 97 spots instead of 55 in 14 Dec FSK + NGF Ctrl 2). */
+@CompileStatic
+class CalciumSpots {
+    static final int BASE = 10, WIDTH = 20, APART = 25, JOIN_REACH = 60, BLOCK = 128, BOX = 4, TOUCH = 2
+    static final double SMALL = 5d, LARGE = 18d, TIMES = 10d, DIP = 0.20d, MATCH = 0.35d, SHIFT = 10d, BACK_SHARE = 0.4d, TOP_SHARE = 0.99d
+    /** The colour of the spots on the picture, used for nothing else there. */
+    static final Color MARK = new Color(255, 64, 160)
+    /** Opens a recording without showing it (tests replace it): Bio-Formats as the plugin opens recordings (gray, XYCZT), or
+     *  ImageJ for a TIFF and when Bio-Formats is not there. Returns null when nothing opened. */
+    static Closure<ImagePlus> open = { String path -> openQuietly(path) }
+    /** Asks for the second recording, starting in the given folder. Returns its path, or null when cancelled. Tests replace it. */
+    static Closure<String> chooseFile = { String folder ->
+        ij.io.OpenDialog od = new ij.io.OpenDialog("Choose the ionomycin (or KCl) recording of this field", folder, null)
+        od.getFileName() == null ? (String) null : od.getPath()
+    }
+
+    String file = '', name = ''
+    /** Size of the recording the cells are chosen on; frames of the second recording. */
+    int width, height, frames
+    /** The frames of the rise picture in the second recording, and where its own response finder put the rise (0: none). */
+    int first, last, onset
+    /** True when the frames come from the response finder, false when from the frames where the field rises most. */
+    boolean finder
+    /** Why the response finder found nothing (or found a rise within frames 1-BASE); '' when it found the response. */
+    String why = ''
+    /** The second recording sits dx, dy pixels from this one (taken off the spots), and how well the two pictures match. */
+    int dx, dy
+    double match
+    /** Noise of the score and of the rise (gray levels) in the rise picture; a spot's score is above threshold. */
+    double noise, riseNoise, threshold, topRise
+    /** Why no spot was made, or null when spots were made (there may still be none). */
+    String refused = null
+    /** The spots, in the pixels of the recording the cells are chosen on: x, y, score (gray levels) and the group each belongs
+     *  to (spots joined by the dip rule share a group; groups are numbered 0 .. groups - 1 in the order of their first spot). */
+    double[] x = new double[0], y = new double[0], score = new double[0]
+    int[] group = new int[0]
+    int groups = 0
+
+    int getCount() { return x.length }
+
+    static ImagePlus openQuietly(String path) {
+        String lower = path.toLowerCase(Locale.ROOT)
+        if (!lower.endsWith('.tif') && !lower.endsWith('.tiff')) {
+            Class<?> options = null
+            try { options = Class.forName('loci.plugins.in.ImporterOptions', true, IJ.getClassLoader()) } catch (Throwable ignored) { }
+            if (options != null) {
+                Object o = options.getConstructor().newInstance()
+                options.getMethod('setId', String).invoke(o, path)
+                options.getMethod('setColorMode', String).invoke(o, options.getField('COLOR_MODE_GRAYSCALE').get(null))
+                options.getMethod('setStackOrder', String).invoke(o, 'XYCZT')
+                options.getMethod('setVirtual', Boolean.TYPE).invoke(o, false)
+                options.getMethod('setQuiet', Boolean.TYPE).invoke(o, true)
+                Class<?> bf = Class.forName('loci.plugins.BF', true, IJ.getClassLoader())
+                Object[] opened = (Object[]) bf.getMethod('openImagePlus', options).invoke(null, o)
+                return opened != null && opened.length > 0 ? (ImagePlus) opened[0] : null
+            }
+        }
+        return IJ.openImage(path)
+    }
+
+    /** The mean of frames first..last (counted from 1) as gray levels. */
+    static float[] mean(ImageStack stack, int first, int last) {
+        int n = stack.getWidth() * stack.getHeight(); double[] sum = new double[n]
+        for (int f = first; f <= last; f++) {
+            Object pixels = stack.getProcessor(f).getPixels()
+            if (pixels instanceof short[]) { short[] p = (short[]) pixels; for (int i = 0; i < n; i++) sum[i] += (p[i] & 0xffff) }
+            else if (pixels instanceof byte[]) { byte[] p = (byte[]) pixels; for (int i = 0; i < n; i++) sum[i] += (p[i] & 0xff) }
+            else if (pixels instanceof float[]) { float[] p = (float[]) pixels; for (int i = 0; i < n; i++) sum[i] += p[i] }
+            else { ImageProcessor ip = stack.getProcessor(f); for (int i = 0; i < n; i++) sum[i] += ip.getf(i) }
+        }
+        float[] out = new float[n]; double k = Math.max(1, last - first + 1)
+        for (int i = 0; i < n; i++) out[i] = (float) (sum[i] / k)
+        return out
+    }
+    /** Gaussian blur (Process > Filters > Gaussian Blur) of a copy; the picture's edge is extended. */
+    static float[] blur(float[] a, int w, int h, double sigma) {
+        FloatProcessor fp = new FloatProcessor(w, h, (float[]) a.clone())
+        new ij.plugin.filter.GaussianBlur().blurGaussian(fp, sigma, sigma, 0.0002d)
+        return (float[]) fp.getPixels()
+    }
+    /** The noise of one frame in the score and in the rise smoothed with sigma SMALL: [score, rise]. From frames 1-BASE:
+     *  the difference of two neighbouring frames divided by the square root of 2 holds noise only. The middle of five pairs. */
+    static double[] frameNoise(ImageStack stack) {
+        int w = stack.getWidth(), h = stack.getHeight(), n = w * h, pairs = Math.max(1, (int) (Math.min(BASE, stack.getSize()) / 2))
+        double[] band = new double[pairs], smooth = new double[pairs]
+        float[] work = new float[n]
+        for (int k = 0; k < pairs; k++) {
+            float[] a = mean(stack, 2 * k + 1, 2 * k + 1), b = mean(stack, 2 * k + 2, 2 * k + 2), d = new float[n]
+            for (int i = 0; i < n; i++) d[i] = (float) ((a[i] - b[i]) / Math.sqrt(2d))
+            float[] g = blur(d, w, h, SMALL), g2 = blur(d, w, h, LARGE), s = new float[n]
+            for (int i = 0; i < n; i++) s[i] = (float) (g[i] - g2[i])
+            band[k] = CalciumRise.spread(s, work); smooth[k] = CalciumRise.spread(g, work)
+        }
+        return [CalciumMotion.median(band), CalciumMotion.median(smooth)] as double[]
+    }
+    /** What the background did at every pixel: the middle change of the dimmest BACK_SHARE of the pixels of each BLOCK-pixel block
+     *  (dimmest in the picture before, smoothed over 9 x 9 pixels), between blocks interpolated. As CalciumRise takes "no change". */
+    static float[] backgroundChange(float[] rise, float[] before, int w, int h) {
+        int gw = (int) ((w + BLOCK - 1) / BLOCK), gh = (int) ((h + BLOCK - 1) / BLOCK), n = w * h
+        float[] smooth = (float[]) before.clone(), work = new float[n], grid = new float[gw * gh], sample = new float[BLOCK * BLOCK]
+        CalciumRise.box(smooth, work, w, h, BOX)
+        double sum = 0d; int filled = 0
+        for (int by = 0; by < gh; by++) for (int bx = 0; bx < gw; bx++) {
+            int y1 = Math.min(h, (by + 1) * BLOCK), x1 = Math.min(w, (bx + 1) * BLOCK), k = 0
+            for (int y = by * BLOCK; y < y1; y++) for (int x = bx * BLOCK; x < x1; x++) sample[k++] = smooth[y * w + x]
+            Arrays.sort(sample, 0, k); float cut = sample[(int) (BACK_SHARE * (k - 1))]
+            int m = 0
+            for (int y = by * BLOCK; y < y1; y += 2) for (int x = bx * BLOCK; x < x1; x += 2) { int i = y * w + x; if (smooth[i] <= cut) sample[m++] = rise[i] }
+            if (m > 0) { Arrays.sort(sample, 0, m); grid[by * gw + bx] = sample[(int) (m / 2)]; sum += grid[by * gw + bx]; filled++ } else grid[by * gw + bx] = Float.NaN
+        }
+        float fallback = filled > 0 ? (float) (sum / filled) : 0f
+        for (int k = 0; k < grid.length; k++) if (Float.isNaN(grid[k])) grid[k] = fallback
+        float[] out = new float[n]
+        for (int y = 0; y < h; y++) {
+            double fy = (y + 0.5d) / BLOCK - 0.5d; int y0 = (int) Math.floor(fy); float ty = (float) (fy - y0)
+            int ya = Math.max(0, Math.min(gh - 1, y0)) * gw, yb = Math.max(0, Math.min(gh - 1, y0 + 1)) * gw
+            for (int x = 0; x < w; x++) {
+                double fx = (x + 0.5d) / BLOCK - 0.5d; int x0 = (int) Math.floor(fx); float tx = (float) (fx - x0)
+                int xa = Math.max(0, Math.min(gw - 1, x0)), xb = Math.max(0, Math.min(gw - 1, x0 + 1))
+                float top = (float) (grid[ya + xa] + tx * (grid[ya + xb] - grid[ya + xa])), bottom = (float) (grid[yb + xa] + tx * (grid[yb + xb] - grid[yb + xa]))
+                out[y * w + x] = (float) (top + ty * (bottom - top))
+            }
+        }
+        return out
+    }
+    /** The largest value within r pixels across and up or down (a square of 2r + 1), cut at the picture's edge. */
+    static float[] squareMax(float[] a, int w, int h, int r) {
+        float[] across = new float[w * h], out = new float[w * h]
+        for (int y = 0; y < h; y++) { int row = y * w
+            for (int x = 0; x < w; x++) { float m = -Float.MAX_VALUE; int x0 = Math.max(0, x - r), x1 = Math.min(w - 1, x + r)
+                for (int k = x0; k <= x1; k++) if (a[row + k] > m) m = a[row + k]
+                across[row + x] = m } }
+        for (int x = 0; x < w; x++) for (int y = 0; y < h; y++) { float m = -Float.MAX_VALUE; int y0 = Math.max(0, y - r), y1 = Math.min(h - 1, y + r)
+            for (int k = y0; k <= y1; k++) if (across[k * w + x] > m) m = across[k * w + x]
+            out[y * w + x] = m }
+        return out
+    }
+    /** The frames after frame BASE in which the brightest TOP_SHARE of the 24-pixel squares rise most above frames 1-BASE:
+     *  [first, last, rise in gray levels x 1000]. */
+    static int[] risesMost(ImageStack stack) {
+        int w = stack.getWidth(), h = stack.getHeight(), n = stack.getSize(), T = 24, tw = (int) (w / T), th = (int) (h / T), m = tw * th
+        double[][] cs = new double[n + 1][m]
+        for (int f = 0; f < n; f++) {
+            ImageProcessor ip = stack.getProcessor(f + 1)
+            for (int ty = 0; ty < th; ty++) for (int tx = 0; tx < tw; tx++) {
+                double s = 0d
+                for (int yy = ty * T; yy < ty * T + T; yy++) { int o = yy * w + tx * T; for (int xx = 0; xx < T; xx++) s += ip.getf(o + xx) }
+                cs[f + 1][ty * tw + tx] = cs[f][ty * tw + tx] + s / (T * T)
+            }
+        }
+        int width = Math.min(WIDTH, Math.max(1, n - BASE)), bestFirst = BASE + 1; double best = -Double.MAX_VALUE
+        double[] rise = new double[m]
+        for (int s = BASE + 1; s + width - 1 <= n; s++) {
+            for (int i = 0; i < m; i++) rise[i] = (cs[s + width - 1][i] - cs[s - 1][i]) / width - cs[BASE][i] / BASE
+            double[] sorted = (double[]) rise.clone(); Arrays.sort(sorted)
+            double v = sorted[(int) Math.min(m - 1, Math.round(TOP_SHARE * (m - 1)))]
+            if (v > best) { best = v; bestFirst = s }
+        }
+        return [bestFirst, bestFirst + width - 1, (int) Math.round(best * 1000d)] as int[]
+    }
+    /** The correlation of two reduced pictures with "a" moved by bx, by reduced pixels (|bx|, |by| at most CalciumMotion.REACH). */
+    static double correlation(float[] a, float[] ref, int sw, int sh, int bx, int by) {
+        int r = CalciumMotion.REACH; double sa = 0d, sb = 0d, saa = 0d, sbb = 0d, sab = 0d; long k = 0L
+        for (int y = r; y < sh - r; y++) for (int x = r; x < sw - r; x++) {
+            double u = a[(y + by) * sw + x + bx], v = ref[y * sw + x]
+            sa += u; sb += v; saa += u * u; sbb += v * v; sab += u * v; k++
+        }
+        if (k < 2L) return 0d
+        double cov = sab - sa * sb / k, va = saa - sa * sa / k, vb = sbb - sb * sb / k
+        return va > 0d && vb > 0d ? cov / Math.sqrt(va * vb) : 0d
+    }
+    /** The score between two points, at count points evenly along the straight line (bilinear). */
+    static double lowestBetween(float[] band, int w, int h, double xa, double ya, double xb, double yb, int count) {
+        double low = Double.MAX_VALUE
+        for (int k = 0; k < count; k++) {
+            double t = count == 1 ? 0d : k / (double) (count - 1), px = xa + t * (xb - xa), py = ya + t * (yb - ya)
+            int x0 = (int) Math.floor(px), y0 = (int) Math.floor(py); double fx = px - x0, fy = py - y0
+            int x1 = Math.min(w - 1, x0 + 1), y1 = Math.min(h - 1, y0 + 1); x0 = Math.max(0, Math.min(w - 1, x0)); y0 = Math.max(0, Math.min(h - 1, y0))
+            double v = (1 - fy) * ((1 - fx) * band[y0 * w + x0] + fx * band[y0 * w + x1]) + fy * ((1 - fx) * band[y1 * w + x0] + fx * band[y1 * w + x1])
+            if (v < low) low = v
+        }
+        return low
+    }
+    static void say(Closure tell, String s) { if (tell != null) tell.call(s) }
+
+    /** Finds the spots of the second recording "there" for the recording whose frames are "here". Reads frames only; shows nothing. */
+    static CalciumSpots find(ImageStack here, ImagePlus there, String file, Closure tell = null) {
+        CalciumSpots s = new CalciumSpots(); s.file = file ?: ''; s.name = there.getTitle()
+        int w = here.getWidth(), h = here.getHeight(); s.width = w; s.height = h
+        ImageStack st = there.getStack(); int n = st.getSize(); s.frames = n
+        if (there.getWidth() != w || there.getHeight() != h) { s.refused = 'it is ' + there.getWidth() + ' x ' + there.getHeight() + ' pixels and this recording ' + w + ' x ' + h + ', so it is not the same field'; return s }
+        if (there.getNChannels() > 1) { s.refused = 'it has ' + there.getNChannels() + ' channels; the plugin reads recordings of one channel'; return s }
+        if (n < 20) { s.refused = 'it has ' + n + (n == 1 ? ' frame' : ' frames') + '; at least 20 are needed to find where it rises'; return s }
+        if (!CalciumMotion.measurable(w, h, 3)) { s.refused = 'the picture is too small to compare the two fields'; return s }
+        say(tell, 'Comparing the two fields…')
+        float[] before = mean(st, 1, BASE), mine = mean(here, 1, Math.min(BASE, here.getSize()))
+        int sw = (int) (w / CalciumMotion.REDUCE), sh = (int) (h / CalciumMotion.REDUCE)
+        float[] a = CalciumMotion.small(new FloatProcessor(w, h, before), sw, sh), ref = CalciumMotion.small(new FloatProcessor(w, h, mine), sw, sh)
+        double[] d = CalciumMotion.shift(a, ref, sw, sh)
+        s.match = correlation(a, ref, sw, sh, (int) Math.round(d[0]), (int) Math.round(d[1]))
+        s.dx = (int) Math.round(d[0] * CalciumMotion.REDUCE); s.dy = (int) Math.round(d[1] * CalciumMotion.REDUCE)
+        if (s.match < MATCH) { s.refused = 'its first ' + BASE + ' frames do not show the same field as this recording (match ' + String.format(Locale.US, '%.2f', s.match) + '; on the recordings of 14 Dec and 18 Nov 2026 the same field matched at 0.57 to 0.89, different fields at most 0.15)'; return s }
+        if (Math.hypot(s.dx, s.dy) > SHIFT) { s.refused = 'its field sits ' + s.where() + ' of this one, more than the ' + (int) SHIFT + ' px the plugin takes into account'; return s }
+        say(tell, 'Looking for the rise in ' + n + ' frames…')
+        CalciumSteps other = new CalciumSteps(); other.movie = there; other.n = n; other.w = w; other.h = h
+        other.findResponseFrames()
+        if (other.found && other.onset > BASE) { s.finder = true; s.first = other.p0; s.last = other.p1; s.onset = other.onset }
+        else {
+            s.why = other.found ? 'it found a rise near frame ' + other.onset + ', within frames 1-' + BASE : other.why
+            int[] most = risesMost(st); s.first = most[0]; s.last = most[1]; s.topRise = most[2] / 1000d
+            if (s.topRise <= 0d) { s.refused = 'it does not rise: its response finder found no response (' + s.why + '), and in no ' + (s.last - s.first + 1) + ' frames after frame ' + BASE + ' do even the brightest 1 % of its 24-pixel squares rise above frames 1-' + BASE; return s }
+        }
+        say(tell, 'Checking that recording for movement…')
+        double[][] shifts = CalciumMotion.shifts(st, n)
+        for (Object r : (List) CalciumMotion.summary(shifts).get('runs')) {
+            List run = (List) r; int ra = ((Number) run.get(0)).intValue(), rb = ((Number) run.get(1)).intValue()
+            if (ra <= BASE || (ra <= s.last && rb >= s.first)) { s.refused = 'the field moved in it during ' + (ra == rb ? 'frame ' + ra : 'frames ' + ra + '-' + rb) + ' (' + (int) CalciumMotion.MOVED + ' px or more), so its rise picture would show the movement'; return s }
+        }
+        say(tell, 'Making the rise picture of frames ' + s.first + '-' + s.last + '…')
+        int np = w * h
+        float[] peak = mean(st, s.first, s.last), rise = new float[np]
+        for (int i = 0; i < np; i++) rise[i] = (float) (peak[i] - before[i])
+        float[] g = blur(rise, w, h, SMALL), g2 = blur(rise, w, h, LARGE), band = new float[np]
+        for (int i = 0; i < np; i++) band[i] = (float) (g[i] - g2[i])
+        float[] back = backgroundChange(rise, before, w, h)
+        double[] noise = frameNoise(st); double f = Math.sqrt(1d / (s.last - s.first + 1) + 1d / BASE)
+        s.noise = noise[0] * f; s.riseNoise = noise[1] * f; s.threshold = TIMES * s.noise
+        say(tell, 'Finding the spots…')
+        float[] top = squareMax(band, w, h, (int) (APART / 2))
+        List<int[]> kept = new ArrayList<int[]>()
+        for (int yy = 0; yy < h; yy++) for (int xx = 0; xx < w; xx++) {
+            int i = yy * w + xx; float v = band[i]
+            if (v != top[i] || v <= 0f || v <= s.threshold || g[i] - back[i] <= TIMES * s.riseNoise) continue
+            boolean twin = false   // two equal maxima within one square: the first one counts
+            for (int k = kept.size() - 1; k >= 0 && !twin; k--) { int[] o = kept.get(k); if (yy - o[1] > (int) (APART / 2)) break; if (Math.abs(o[0] - xx) <= (int) (APART / 2) && band[o[1] * w + o[0]] == v) twin = true }
+            if (!twin) kept.add([xx, yy] as int[])
+        }
+        int m = kept.size(); int[] parent = new int[m]; for (int i = 0; i < m; i++) parent[i] = i
+        for (int i = 0; i < m; i++) for (int j = i + 1; j < m; j++) {
+            int[] p = kept.get(i), q = kept.get(j)
+            if (Math.hypot(p[0] - q[0], p[1] - q[1]) > JOIN_REACH) continue
+            double low = lowestBetween(band, w, h, p[0], p[1], q[0], q[1], 60), weaker = Math.min(band[p[1] * w + p[0]], band[q[1] * w + q[0]])
+            if (low >= (1d - DIP) * weaker) { int ri = root(parent, i), rj = root(parent, j); if (ri != rj) parent[ri] = rj }
+        }
+        // in the pixels of this recording: the second recording's shift taken off; spots that leave the picture are dropped
+        List<Integer> inside = new ArrayList<Integer>()
+        for (int i = 0; i < m; i++) { int[] p = kept.get(i); int px = p[0] - s.dx, py = p[1] - s.dy; if (px >= 0 && py >= 0 && px < w && py < h) inside.add(i) }
+        int c = inside.size(); s.x = new double[c]; s.y = new double[c]; s.score = new double[c]; s.group = new int[c]
+        Map<Integer, Integer> number = new LinkedHashMap<Integer, Integer>()
+        for (int k = 0; k < c; k++) {
+            int i = inside.get(k); int[] p = kept.get(i)
+            s.x[k] = p[0] - s.dx; s.y[k] = p[1] - s.dy; s.score[k] = band[p[1] * w + p[0]]
+            int r = root(parent, i); Integer known = number.get(r); if (known == null) { known = number.size(); number.put(r, known) }
+            s.group[k] = known
+        }
+        s.groups = number.size()
+        return s
+    }
+    static int root(int[] parent, int i) { while (parent[i] != i) { parent[i] = parent[parent[i]]; i = parent[i] }; return i }
+
+    /** "2 px left and 1 px up", or "the same place". */
+    String where() {
+        if (dx == 0 && dy == 0) return 'in the same place'
+        List<String> parts = new ArrayList<String>()
+        if (dx != 0) parts.add(Math.abs(dx) + ' px ' + (dx > 0 ? 'right' : 'left'))
+        if (dy != 0) parts.add(Math.abs(dy) + ' px ' + (dy > 0 ? 'down' : 'up'))
+        return parts.join(' and ')
+    }
+    /** The groups (cells, by the dip rule) with at least one spot inside the outline, in a sorted set. */
+    Set<Integer> groupsIn(Roi roi) {
+        Set<Integer> found = new TreeSet<Integer>(); Rectangle b = roi.getBounds()
+        int bx = (int) b.getX(), by = (int) b.getY(), bw = (int) b.getWidth(), bh = (int) b.getHeight()
+        for (int k = 0; k < x.length; k++) {
+            int px = (int) Math.round(x[k]), py = (int) Math.round(y[k])
+            if (px < bx || py < by || px >= bx + bw || py >= by + bh) continue
+            if (roi.contains(px, py)) found.add(group[k])
+        }
+        return found
+    }
+    /** How many cells (groups of spots) lie inside the outline. */
+    int countIn(Roi roi) { return groupsIn(roi).size() }
+    /** The groups no outline holds; with margin above 0, only those whose spots all lie at least margin pixels from the edge. */
+    List<Integer> outside(List<Roi> outlines, int margin) {
+        boolean[] held = new boolean[groups], near = new boolean[groups]
+        for (Roi r : outlines) for (Integer g : groupsIn(r)) held[g] = true
+        for (int k = 0; k < x.length; k++) if (x[k] < margin || y[k] < margin || x[k] >= width - margin || y[k] >= height - margin) near[group[k]] = true
+        List<Integer> out = new ArrayList<Integer>()
+        for (int g = 0; g < groups; g++) if (!held[g] && !(margin > 0 && near[g])) out.add(g)
+        return out
+    }
+    /** Where a group is: the mean of its spots, [x, y]. */
+    double[] centre(int g) {
+        double sx = 0d, sy = 0d; int k = 0
+        for (int i = 0; i < x.length; i++) if (group[i] == g) { sx += x[i]; sy += y[i]; k++ }
+        return k == 0 ? [0d, 0d] as double[] : [sx / k, sy / k] as double[]
+    }
+    /** Spots and groups in the whole field and at least margin pixels from the edge: [spots, spots inside, groups, groups inside]
+     *  (a group counts inside when its centre is). */
+    int[] tally(int margin) {
+        int inner = 0, groupsInner = 0
+        for (int k = 0; k < x.length; k++) if (x[k] >= margin && y[k] >= margin && x[k] < width - margin && y[k] < height - margin) inner++
+        for (int g = 0; g < groups; g++) { double[] c = centre(g); if (c[0] >= margin && c[1] >= margin && c[0] < width - margin && c[1] < height - margin) groupsInner++ }
+        return [x.length, inner, groups, groupsInner] as int[]
+    }
+
+    /** Proposals to join two outlines, for the person to decide on: an outline that holds no spot and touches exactly one
+     *  neighbour that holds a spot (touching: within TOUCH pixels). spots[i] is the number of spots (groups) in outlines[i].
+     *  Returns [empty: index of the outline without a spot, full: index of its neighbour], in the order of the outlines.
+     *  Nothing is joined. */
+    static List<Map> joinProposals(Roi[] outlines, int[] spots, int width, int height) {
+        List<Map> out = new ArrayList<Map>()
+        Rectangle[] boxes = new Rectangle[outlines.length]
+        for (int i = 0; i < outlines.length; i++) boxes[i] = outlines[i].getBounds()
+        for (int i = 0; i < outlines.length; i++) {
+            if (spots[i] != 0) continue
+            int with = -1, count = 0
+            for (int j = 0; j < outlines.length && count < 2; j++) {
+                if (j == i || spots[j] < 1) continue
+                Rectangle near = new Rectangle((int) boxes[i].getX() - TOUCH, (int) boxes[i].getY() - TOUCH, (int) boxes[i].getWidth() + 2 * TOUCH, (int) boxes[i].getHeight() + 2 * TOUCH)
+                if (!near.intersects(boxes[j])) continue
+                if (touch(outlines[i], outlines[j], width, height)) { with = j; count++ }
+            }
+            if (count == 1) out.add([empty: i, full: with] as Map)
+        }
+        return out
+    }
+    /** True when two outlines come within TOUCH pixels of each other (or overlap). */
+    static boolean touch(Roi a, Roi b, int width, int height) {
+        int[] pb = CalciumSteps.pixelsOf(b, width, height)
+        Rectangle box = a.getBounds(); int x0 = (int) box.getX() - TOUCH, y0 = (int) box.getY() - TOUCH, bw = (int) box.getWidth() + 2 * TOUCH, bh = (int) box.getHeight() + 2 * TOUCH
+        boolean[] near = new boolean[bw * bh]
+        for (int p : CalciumSteps.pixelsOf(a, width, height)) {
+            int px = p % width - x0, py = (int) (p / width) - y0
+            for (int yy = Math.max(0, py - TOUCH); yy <= Math.min(bh - 1, py + TOUCH); yy++) for (int xx = Math.max(0, px - TOUCH); xx <= Math.min(bw - 1, px + TOUCH); xx++) near[yy * bw + xx] = true
+        }
+        for (int p : pb) { int px = p % width - x0, py = (int) (p / width) - y0; if (px >= 0 && py >= 0 && px < bw && py < bh && near[py * bw + px]) return true }
+        return false
+    }
+
+    /** Adds the spots to an overlay: a pink dot with a black rim for every spot, a thin pink line between the spots of one cell
+     *  (joined by the dip rule) and a pink ring around every cell of spots that no outline holds (free: their group numbers). */
+    void draw(Overlay ov, Collection<Integer> free) {
+        for (int i = 0; i < x.length; i++) for (int j = i + 1; j < x.length; j++) {
+            if (group[i] != group[j]) continue
+            ij.gui.Line line = new ij.gui.Line(x[i] + 0.5d, y[i] + 0.5d, x[j] + 0.5d, y[j] + 0.5d); line.setStrokeColor(MARK); line.setStrokeWidth(1f); ov.add(line)
+        }
+        for (Integer g : free) {
+            double[] c = centre(g)
+            ij.gui.OvalRoi ring = new ij.gui.OvalRoi(c[0] - 8.5d, c[1] - 8.5d, 18d, 18d); ring.setStrokeColor(MARK); ring.setStrokeWidth(1.5f); ov.add(ring)
+        }
+        for (int k = 0; k < x.length; k++) {
+            ij.gui.OvalRoi rim = new ij.gui.OvalRoi(x[k] - 3d, y[k] - 3d, 7d, 7d); rim.setFillColor(Color.black); ov.add(rim)
+            ij.gui.OvalRoi dot = new ij.gui.OvalRoi(x[k] - 2d, y[k] - 2d, 5d, 5d); dot.setFillColor(MARK); ov.add(dot)
+        }
+    }
+    /** The table of the spots: Spot, x, y, score (gray levels), joined_with (the other spots of its cell by the dip rule). */
+    List<List> rows() {
+        List<List> rows = new ArrayList<List>(); rows.add(['Spot', 'x', 'y', 'score', 'joined_with'] as List)
+        for (int k = 0; k < x.length; k++) {
+            List<String> others = new ArrayList<String>()
+            for (int j = 0; j < x.length; j++) if (j != k && group[j] == group[k]) others.add(String.valueOf(j + 1))
+            rows.add([k + 1, number(x[k]), number(y[k]), String.format(Locale.US, '%.2f', score[k]), others.join(';')] as List)
+        }
+        return rows
+    }
+    static String number(double v) { return v == Math.rint(v) ? String.valueOf((long) v) : String.format(Locale.US, '%.1f', v) }
+    /** What was done, for the record of steps. */
+    String sentence() {
+        int[] t = tally(CalciumSteps.EDGE_MARGIN)
+        String from = new File(file ?: name).getName()
+        if (refused != null) return 'Ionomycin spots: none from ' + from + ': ' + refused + '.'
+        return 'Ionomycin spots: ' + t[0] + ' spots from ' + from + ' (' + frames + ' frames), ' + t[1] + ' of them at least ' + CalciumSteps.EDGE_MARGIN + ' px from the edge; joined by the dip rule, ' + t[2] + ' cells (' + t[3] + ' at least ' + CalciumSteps.EDGE_MARGIN + ' px from the edge). ' +
+            'Same field: the first ' + BASE + ' frames of both recordings match at ' + String.format(Locale.US, '%.2f', match) + ' (at least ' + MATCH + ' needed); that recording sits ' + where() + (dx == 0 && dy == 0 ? '' : ' of this one, and the spots were moved back by that much') + '. ' +
+            'Frames: ' + (finder ? 'its response finder put the rise near frame ' + onset + '; rise picture = frames ' + first + '-' + last + ' minus frames 1-' + BASE + '.' : 'its response finder found no response (' + why + '), so the rise picture is frames ' + first + '-' + last + ', where the brightest 1 % of its 24-pixel squares rise most (by ' + String.format(Locale.US, '%.1f', topRise) + ' gray levels), minus frames 1-' + BASE + '.') + ' ' +
+            'A spot is a local maximum (at most one in ' + APART + ' x ' + APART + ' px) of the rise picture minus its surroundings (Gaussian sigma ' + (int) SMALL + ' minus sigma ' + (int) LARGE + ') above ' + String.format(Locale.US, '%.2f', threshold) + ' gray levels, that also rose by more than ' + String.format(Locale.US, '%.2f', TIMES * riseNoise) + ' gray levels above what the background did: ' + (int) TIMES + ' times the noise of frames 1-' + BASE + '. ' +
+            'Two spots count as one cell when the score dips by less than ' + Math.round(DIP * 100) + ' % on the line between them and they lie at most ' + JOIN_REACH + ' px apart. ' + limits()
+    }
+    /** What the spots cannot say. */
+    static String limits() {
+        return 'Limits: the spots come from a different recording, not the test drug, and say nothing about the test response. A cell gets no spot when it did not rise in that recording (dead, already high, or not loaded) or rose at other frames; one long cell can show two spots; a spot on very bright debris is not a cell. Spots only help: no outline was added, removed or joined because of them.'
     }
 }
 
