@@ -475,6 +475,50 @@ HOW TO USE IT
          ticked, suggestions at the edge are not shown, a drawn outline at the edge is not added,
          and edge outlines already in the ROI Manager are drawn dashed and not measured. Untick it
          to treat edge cells like all others. See "Cells at the edge of the picture" below.
+       - Spots from the ionomycin recording. When the same field was also recorded with
+         ionomycin (or KCl), press "Spots from the ionomycin recording…" and choose that
+         recording; the file chooser starts in the folder of this recording. The plugin opens it
+         without showing it and marks where it rose: about one small pink dot per living cell,
+         under the Show switch "ionomycin spots" (on as soon as there are spots). The status line
+         then says how many outlines (your cells and the suggestions on offer) hold no spot, how
+         many hold two or more, and how many spots lie in no outline. A ring marks each spot in
+         no outline, and a thin line joins two spots that count as one cell. Moving the mouse
+         over an outline also says how many spots it holds.
+           Check one by one: with "Check doubtful outlines first" ticked (it is at first), the
+           outlines with no spot or with two or more come first, and each outline's count is
+           shown. An outline with no spot may be no cell, or a cell that did not rise in that
+           recording; two spots may be two cells in one outline, or one long cell.
+           "Next spot in no outline" zooms to each spot that no outline holds, one press each,
+           so that you can draw the cell there (Oval or Freehand, then t). After the last one the
+           picture shows what it showed before.
+         How it works. Same field: the first 10 frames of both recordings are compared at every
+         shift up to 48 px. On the recordings of 14 Dec and 18 Nov 2026 the same field matched at
+         0.57 to 0.89 and different fields at most 0.15; below 0.35 no spot is made. A shift of up
+         to 10 px is taken off the spots and stated; a larger one is refused. Frames: the
+         plugin's own response finder on that recording gives the peak frames; when it finds no
+         response after frame 10, the 20 frames after frame 10 in which the brightest 1 % of its
+         24-pixel squares rise most are used. The rise picture is those frames minus frames 1-10. A spot
+         is the highest point of the rise picture minus its surroundings within 25 x 25 px, kept
+         when it and its rise above what the background did are both more than 10 times the
+         noise of frames 1-10, so that dim and bright recordings are treated alike. Two spots
+         count as one cell when the rise dips by less than 20 % on the line between them.
+         No spot is made, and the window says why, when the recording shows another field, sits
+         more than 10 px away, has a different size, more than one channel or fewer than 20
+         frames, moved during frames 1-10 or while it rose, or did not rise at all. Spots found
+         before stay then.
+         The spots only help: no outline is added, removed or joined because of them, and nothing
+         is measured from them. Limits: they come from a different recording than the test drug
+         and say nothing about the test response. A cell gets no spot when it did not rise in that
+         recording (dead, not loaded with dye, or already high from the drug before) or rose at
+         other frames than most cells (a second peak); one long cell can show two spots; a spot
+         on very bright debris or precipitate is not a cell. Measured on 14 Dec 2026 FSK + NGF
+         Pro 2: 330 of the 406 outlines reviewers called a cell (81 %) hold a spot, and 1 of the
+         14 called debris. On two dim recordings (18 Nov 2026, ATP; spots found in the same
+         recording and compared with the cells reviewed on it), 49 of 73 and 61 of 101 cells with
+         a clear rise held a spot; those without one had risen less (median 1.3 and 1.7 gray
+         levels, against 3.1 and 2.7), and 130 of 193 and 74 of 144 spots (joined spots counted
+         once) lay on no reviewed cell. In 6 of the 8 dishes of 14 Dec 2026 the ionomycin
+         recording rose only in some cells: there the spots mark fewer cells.
   5. Press "Continue to measure" (or click the Step 3 title), then "Measure and save". The window
      then shows how many cells were measured and the legacy 5-SD screening-rise count.
      That old screening count is not the protocol-defined responder percentage in Step 4.
@@ -498,7 +542,15 @@ In the results folder, in a subfolder named after the recording:
                                                   plugin started, added in the ROI Manager),
                                                   Suggestion_grade, Checked_by_person (true/false),
                                                   Checked_how (clicked, drawn, kept one by one,
-                                                  redrawn or reshaped) and Shape_changed.
+                                                  redrawn or reshaped) and Shape_changed; when there
+                                                  were ionomycin spots, last Ionomycin_spots: the
+                                                  spots in each cell (two spots joined as one cell
+                                                  count once).
+  ..._ionomycin_spots.csv                         only when there were ionomycin spots: one row per
+                                                  spot (Spot, x, y in the pixels of this recording,
+                                                  score in gray levels, joined_with: the other spots
+                                                  counted as the same cell). Where they came from is
+                                                  in ..._what_was_done.txt.
   ..._outlines_looked_at_not_cells.csv / .zip     the outlines a person looked at and said are not
                                                   cells: what each was, its grade and whether the
                                                   response had been shown. Only when there are any.
