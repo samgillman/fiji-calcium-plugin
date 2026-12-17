@@ -435,6 +435,10 @@ HOW TO USE IT
              R  redraw         draw the right outline on the picture (Oval or Freehand); it takes
                                the cell's place, name and ID when you let go of the mouse, or press
                                Enter. Esc keeps the old outline.
+             J  join           the outline is a piece of a cell: click the neighbouring outline
+                               that is part of the same cell (a cell or a suggestion), and the two
+                               become one cell (see "To join" below). The joined cell stays the one
+                               shown, so J again adds a third piece. Esc leaves the outline as it is.
              S  skip           decide later: skipped outlines come back at the end
              B  back           the outline before, to change its decision
              H  (hold)         hides every outline while held, to see the cell itself
@@ -448,8 +452,29 @@ HOW TO USE IT
          (N)": a second look at every cell, which changes nothing you have decided unless you do.
        - Outlines you said are not cells are kept aside, grey and dotted, under the Show switch
          "not cells" (off at first). While they are shown, a click on one takes that decision back.
-       - To draw: press Oval or Freehand, draw around a cell, then press "Add outline" (or t).
-         Drawing and clicking can be mixed freely.
+       - To draw: press "Draw or load", then Oval or Freehand, draw around a cell, then press "Add
+         outline" (or t). Drawing and clicking can be mixed freely.
+       - To join the pieces of one cell (Cellpose cuts some round cells into two to four pieces):
+         shift-click each piece on the picture, cells and suggestions alike (a shift-click on a
+         piece again takes it out), or select the cells in the ROI Manager; then press "Join".
+         With fewer than two selected, Join says how to select them. The joined outline is all the
+         pieces together, with gaps of up to 2 pixels between two pieces filled and holes filled.
+         Pieces further apart than that are not joined, and a message says so. The joined cell
+         keeps the name and ID of the largest piece that is a cell (or the ID of the largest
+         suggestion, when none is), is white (chosen by a person) and is recorded as "joined".
+         The other pieces go: a joined suggestion is no longer offered, and a joined cell leaves
+         the list. One Undo brings every piece back as it was. While checking one by one, J does
+         the same for the outline shown (see above).
+       - To load outlines from a file: press "Draw or load", then "Load outlines…", and choose a
+         .zip of ImageJ outlines (a RoiSet) or one .roi file. Each outline becomes a yellow cell,
+         not yet checked, recorded as "loaded from" the file's name. An outline is skipped when it
+         overlaps a cell already there, or an earlier outline of the same file, by more than half
+         of the smaller of the two; one that is not wholly inside the picture, is not an outline
+         of an area or cannot be read is refused. The message says how many were added, skipped
+         and refused. One Undo takes the whole load back. Loading shows nothing of the response,
+         so blind choosing stays blind; but the plugin cannot know how a file's outlines were
+         chosen, so loaded cells are recorded as carried over from that file and never counted as
+         chosen blind (see "Outlines already in the ROI Manager").
        - Accepted cells have WHITE outlines with a thick BLACK outer border, distinct from all
          suggestion colours. Edge cells that are left out still use dashed outlines.
        - To remove a cell: click inside its white outline, then "Remove selected". The selected
@@ -494,11 +519,12 @@ In the results folder, in a subfolder named after the recording:
                                                   local background counts and selection basis; then
                                                   how each cell was chosen: Chosen_how (clicked
                                                   suggestion, accepted together, suggestion kept one by
-                                                  one, drawn by hand, carried over, drawn before the
-                                                  plugin started, added in the ROI Manager),
-                                                  Suggestion_grade, Checked_by_person (true/false),
-                                                  Checked_how (clicked, drawn, kept one by one,
-                                                  redrawn or reshaped) and Shape_changed.
+                                                  one, drawn by hand, joined, loaded from <file>,
+                                                  carried over, drawn before the plugin started, added
+                                                  in the ROI Manager), Suggestion_grade,
+                                                  Checked_by_person (true/false), Checked_how (clicked,
+                                                  drawn, kept one by one, redrawn or reshaped, joined)
+                                                  and Shape_changed (redrawn or joined).
   ..._outlines_looked_at_not_cells.csv / .zip     the outlines a person looked at and said are not
                                                   cells: what each was, its grade and whether the
                                                   response had been shown. Only when there are any.
@@ -628,8 +654,8 @@ All of it uses Fiji's ordinary commands; the same steps can be done by hand from
   The four actions     Suggest cells, Accept likely, Add cells that respond... and Continue to measure keep
                        their places. The blue one is the next to press; a gray one cannot be pressed now.
                        "Check one by one" has its own row under them and is the blue one after
-                       Accept likely; while checking, its row holds Keep, Not a cell, Redraw, Skip, Back
-                       and Stop checking.
+                       Accept likely; while checking, its rows hold Keep, Not a cell, Redraw, Join,
+                       Skip, Back and Stop checking.
   First pass           A cell nobody looked at one by one (accepted together, carried over from another
                        recording, or put into the ROI Manager without being drawn on this picture) is
                        "not yet checked". Measure and save says how many there were ("Checked by a
@@ -866,6 +892,9 @@ as chosen blind:
 Outlines drawn on this recording's own window before the plugin started are kept without a
 question. They were not chosen in the plugin either: the record says "drawn before the plugin
 started", and Step 4 counts them under Carried over.
+Outlines added with "Load outlines…" in Step 2 are recorded the same way, as carried over from
+the file ("Carried over from the file cells.zip"), also after Check one by one and in a later
+sitting taken up with "Continue where you stopped". Their Chosen_how is "loaded from cells.zip".
 With an empty ROI Manager at the start and the recording left open, every saved file is as before.
 
 "‹ Change recording" asks its own question: Clear outlines and go back, Keep outlines and go back,
