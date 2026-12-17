@@ -212,13 +212,19 @@ picDirs.each { d ->
     assert new File(d, 'cellpose_options_used.txt').isFile() && !new File(d, 'cellpose_run_incomplete.txt').exists()
 }
 def evidence = new File(blindDir, 'recording with spaces_suggestions_with_evidence.csv').readLines()
-assert evidence.size() == 6 && evidence[0].endsWith(',found_on_picture_gray_levels') && evidence.drop(1).collect { it.split(',')[-1] } == ['0 to 2'] * 3 + ['0 to 8'] * 2
+assert evidence.size() == 6 && evidence[0].endsWith(',found_on_picture_gray_levels,widest_circle_inside_radius_pixels') && evidence.drop(1).collect { it.split(',')[-2] } == ['0 to 2'] * 3 + ['0 to 8'] * 2
+assert evidence.drop(1).collect { it.split(',')[-1] } == ['8.0'] * 5 : 'the radius of the widest circle inside each 15 x 15 square'
+assert !proposals.any { it.strip } && proposals.every { it.radius == 8d }
 def combined = new java.util.zip.ZipFile(new File(blindDir, 'recording with spaces_suggestions_rois.zip'))
 assert combined.entries().toList()*.name == (1..5).collect { String.format('suggestion_%03d.roi', it) }; combined.close()
 def note = new File(blindDir, 'detection_picture.txt').text
 assert note.contains('Pre-stimulus, blind (frames 1-113)') && note.contains('picture_1_shown_0_to_2_gray_levels, picture_2_shown_0_to_8_gray_levels')
 assert note.contains('Combined: all 3 outlines from picture 1 (0-2 gray levels) kept; 2 of 3 from picture 2 (0-8 gray levels) added')
 assert said.any { it.startsWith('Automatic outlines are blind: Cellpose got two pictures of frames 1-113 only') && it.contains('2 of 3 from picture 2 (0-8 gray levels) added') }
+// with a brightness scale of 1 the order is the one the pictures were made in, and the clipped shares are written down
+assert note.contains('Pixels at the top of each picture (255: the cap or brighter): picture 1 (0-2 gray levels) 0.0 %, picture 2 (0-8 gray levels) 0.0 %. Merged in the order picture 1, picture 2, the order the pictures were made in: with a brightness scale of 1') : note
+assert said.any { it.contains('Merged in the order picture 1, picture 2, the order the pictures were made in') }
+assert said.any { it.contains('0 flagged as thin strips (the widest circle that fits inside has a radius under 7 pixels') }
 assert said.any { it.contains('picture 1 (0-2 gray levels): ' + python) && it.contains('picture 2 (0-8 gray levels): ' + python) && it.contains('5 outlines shown') && it.contains('picture 2 (0-8 gray levels): Cellpose took') } : 'the record keeps both commands and both timings'
 println 'PASS: blind detection runs Cellpose on both pictures, combines the outlines, records both, splits the bar'
 
@@ -273,6 +279,73 @@ try {
     assert fallbackMessage ==~ /5 suggestions from two pictures; Cellpose took \d+ s and \d+ s \(CPU\)/ && fallbackTask.succeeded : fallbackMessage
     assert !new File(blindDir, 'detection_picture.txt').text.contains('picture 3')
     println 'PASS: with a graphics chip a third blind picture (0-4 gray levels) is run and merged by the same rule; not when Cellpose ran on the CPU'
+} finally { System.clearProperty('calcium.steps.pretend_gpu'); System.setProperty('calcium.steps.pretend_no_gpu', 'true'); binding.setVariable('steps', stepStub) }
+
+// The clipped share of a picture for Cellpose: the pixels at 255 (green, in a colour picture) out of all pixels.
+def clipPicture = { int[] greens -> def cp = new ij.process.ColorProcessor(greens.length, 1); greens.eachWithIndex { int g, int i -> cp.set(i, 0, (7 << 16) | (g << 8) | 9) }; new ImagePlus('clip', cp) }
+assert Steps.clippedShare(clipPicture([255, 255, 254, 0] as int[])) == 0.5d && Steps.clippedShare(clipPicture([0, 10, 254, 100] as int[])) == 0d
+def grayClip = new ByteProcessor(4, 1); grayClip.set(0, 0, 255); assert Steps.clippedShare(new ImagePlus('gray', grayClip)) == 0.25d
+// The order of the merge: with a brightness scale of 1 the order the pictures were made in, whatever they clip; above it the
+// least clipped picture first, and pictures clipped alike in the order they were made in.
+assert Steps.BLIND_ORDER_ABOVE_SCALE == 1d
+assert Steps.blindMergeOrder([0.454d, 0.022d, 0.156d] as double[], 8.9d) == [1, 2, 0] : 'Pro 2 capsaicin of 14 Dec 2026'
+assert Steps.blindMergeOrder([0.454d, 0.022d, 0.156d] as double[], 1d) == [0, 1, 2] && Steps.blindMergeOrder([0.676d, 0.153d] as double[], 1d) == [0, 1] : 'a recording of 18 Nov 2026 (scale 1) keeps the order'
+assert Steps.blindMergeOrder([0.3d, 0.3d, 0.1d] as double[], 2d) == [2, 0, 1] && Steps.blindMergeOrder([0d, 0d] as double[], 2d) == [0, 1]
+// The radius of the widest circle that fits inside an outline, and the limit under which a suggestion is a thin strip.
+assert Steps.insideRadius(new Roi(0, 0, 15, 15)) == 8d && Steps.insideRadius(new Roi(0, 0, 50, 6)) == 3d && Math.abs(Steps.insideRadius(new OvalRoi(0, 0, 20, 20)) - 9.43d) < 0.01d
+assert Steps.THIN_STRIP_RADIUS == 7d && Steps.thinStripLimit(null) == 7d
+def calibrated = { double px, double py, String unit -> def im = new ImagePlus('c', new ByteProcessor(4, 4)); def cal = im.getCalibration(); cal.pixelWidth = px; cal.pixelHeight = py; cal.setUnit(unit); im }
+assert Steps.thinStripLimit(calibrated(0.645d, 0.645d, 'micron')) == 7d && Math.abs(Steps.thinStripLimit(calibrated(1.29d, 1.29d, 'µm')) - 3.5d) < 1e-9
+assert Steps.thinStripLimit(calibrated(1.29d, 0.645d, 'micron')) == 7d && Steps.thinStripLimit(calibrated(1d, 1d, 'pixel')) == 7d : 'pixels that are not square, or no size in micrometres: 7 pixels'
+println 'PASS: clipped share, order of the merge (by clipping only above scale 1), radius of the widest circle inside, strip limit'
+
+// A bright recording (scale 8.9) whose first picture clips: the outlines are merged from the least clipped picture on, and a
+// suggestion inside which no circle of 7 pixels fits is flagged as a thin strip.
+def brightStub = new Expando()
+brightStub.blind = true; brightStub.blindFirst = 1; brightStub.blindLast = 20; brightStub.scale = 8.9d
+def rampPicture = { double cap -> def cp = new ij.process.ColorProcessor(100, 100)
+    for (int y = 0; y < 100; y++) for (int x = 0; x < 100; x++) cp.set(x, y, ((int) Math.round(Math.min(1d, (x / 5d) / cap) * 255)) << 8)   // 0 to 19.8 gray levels, left to right
+    new ImagePlus('blind', cp) }
+brightStub.blindOutlinePicture = { double cap -> rampPicture(cap) }
+brightStub.outlinePicture = { -> rampPicture(Steps.BLIND_CAP * 8.9d) }
+brightStub.blindBasis = { -> 'Before the response, blind (frames 1-20)' }
+brightStub.blindRecipe = { -> 'shown to it twice, from 0 to 17.8 and from 0 to 71.2 gray levels' }
+brightStub.grade = { roi, blindGrade = null -> [1,225,1,0,1,0,0,0] as double[] }
+brightStub.say = { s -> said << s }
+brightStub.nearEdge = { roi -> false }
+def brightDirs = ['picture_1_shown_0_to_17.8_gray_levels', 'picture_2_shown_0_to_71.2_gray_levels', 'picture_3_shown_0_to_35.6_gray_levels'].collect { new File(blindDir, it) }
+brightDirs.each { d -> def m = new File(d, 'cellpose'); m.mkdirs(); new File(m, '__init__.py').text = ''; new File(m, '__main__.py').text = new File(module, '__main__.py').text }
+writeFixture(new File(brightDirs[0], 'fixture.zip'), (1..3).collect { n -> new Roi(n*10, 10, 15, 15) })
+writeFixture(new File(brightDirs[1], 'fixture.zip'), [new Roi(11, 11, 15, 15), new Roi(24, 24, 15, 15), new Roi(60, 60, 15, 15), new Roi(5, 80, 40, 6)])   // the last: 6 pixels high
+writeFixture(new File(brightDirs[2], 'fixture.zip'), [new Roi(21, 11, 15, 15), new Roi(80, 20, 15, 15)])
+binding.setVariable('steps', brightStub); binding.setVariable('forceFresh', true); said.clear()
+try {
+    def brightTask = Task.newInstance(progress: { p,s,d -> })
+    def brightMessage = suggest(brightTask)
+    assert brightMessage ==~ /5 suggestions from two pictures; Cellpose took \d+ s and \d+ s \(CPU\)/ && brightTask.succeeded : brightMessage
+    assert proposals.collect { [it.roi.bounds.x, it.roi.bounds.y] } == [[11,11], [24,24], [60,60], [5,80], [30,10]] : 'every outline of picture 2 first, then the one of picture 1 that is new'
+    assert proposals.collect { it.picture } == ['0 to 71.2'] * 4 + ['0 to 17.8']
+    def brightNote = new File(blindDir, 'detection_picture.txt').text
+    assert brightNote.contains('Combined: all 4 outlines from picture 2 (0-71.2 gray levels) kept; 1 of 3 from picture 1 (0-17.8 gray levels) added (the other 2 share at least 10 % of the smaller outline\'s area with an outline from picture 2)') : brightNote
+    assert brightNote.contains('Pixels at the top of each picture (255: the cap or brighter): picture 1 (0-17.8 gray levels) 11.0 %, picture 2 (0-71.2 gray levels) 0.0 %. Merged in the order picture 2, picture 1: the least clipped first, as the brightness scale is above 1 (8.9).') : brightNote
+    assert said.any { it.startsWith('Automatic outlines are blind') && it.contains('Merged in the order picture 2, picture 1: the least clipped first') }
+    // the thin strip: shown, flagged, its radius in the last column
+    def flagged = proposals.findAll { it.strip }
+    assert flagged.size() == 1 && flagged[0].roi.bounds.y == 80 && flagged[0].radius == 3d && flagged[0].grade == 1 && flagged[0].stripLimit == 7d
+    def brightEvidence = new File(blindDir, 'recording with spaces_suggestions_with_evidence.csv').readLines()
+    assert brightEvidence.drop(1).collect { it.split(',')[-1] } == ['8.0', '8.0', '8.0', '3.0', '8.0']
+    assert said.any { it.contains('1 flagged as thin strips (the widest circle that fits inside has a radius under 7 pixels; shown, but never taken by Accept likely or Accept unsure too)') }
+    // with a graphics chip: picture 2 (0 % at the cap), picture 3 (0 %), then picture 1 (11 %)
+    System.clearProperty('calcium.steps.pretend_no_gpu'); System.setProperty('calcium.steps.pretend_gpu', 'true')
+    String deviceAware = new File(module, '__main__.py').text.replace("print('>>>> using CPU', flush=True)", "print('>>>> using GPU' if pathlib.Path('says-gpu').exists() else '>>>> using CPU', flush=True)")
+    brightDirs.each { d -> new File(new File(d, 'cellpose'), '__main__.py').text = deviceAware; new File(d, 'says-gpu').text = '' }
+    def threeBright = Task.newInstance(progress: { p,s,d -> })
+    assert suggest(threeBright) ==~ /6 suggestions from three pictures; Cellpose took \d+ s, \d+ s and \d+ s \(GPU\)/
+    assert proposals.collect { [it.roi.bounds.x, it.roi.bounds.y] } == [[11,11], [24,24], [60,60], [5,80], [80,20], [30,10]]
+    def threeNote = new File(blindDir, 'detection_picture.txt').text
+    assert threeNote.contains('Combined: all 4 outlines from picture 2 (0-71.2 gray levels) kept; 1 of 2 from picture 3 (0-35.6 gray levels) added (the other 1 share at least 10 % of the smaller outline\'s area with an outline from picture 2); 1 of 3 from picture 1 (0-17.8 gray levels) added by the same rule against the outlines kept so far') : threeNote
+    assert threeNote.contains('Merged in the order picture 2, picture 3, picture 1: the least clipped first') && threeNote.contains('a third picture, from 0 to 35.6 gray levels, takes its place in that order') : threeNote
+    println 'PASS: a bright recording merges from the least clipped picture; the order and the clipped shares are written down; a thin strip is flagged with its radius'
 } finally { System.clearProperty('calcium.steps.pretend_gpu'); System.setProperty('calcium.steps.pretend_no_gpu', 'true'); binding.setVariable('steps', stepStub) }
 
 def panel

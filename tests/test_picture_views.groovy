@@ -67,9 +67,9 @@ try {
         assert hooks.sensBox.visible && !hooks.respondsLegend.visible && hooks.trace.vals == null && hooks.trace.caption.contains('hidden')
         assert !hooks.trace.visible : 'No empty frame for a trace that is not shown'
         // the picture choice is one joined switch with plain names; the four actions are always there, gray when they cannot be pressed
-        assert [hooks.viewAllBtn, hooks.viewBaselineBtn, hooks.viewResponseBtn]*.text == ['All frames', 'Before response', 'Response'] && [hooks.viewAllBtn, hooks.viewBaselineBtn, hooks.viewResponseBtn].every { it.parent.is(hooks.viewSwitch) }
+        assert [hooks.viewAllBtn, hooks.viewBaselineBtn, hooks.viewGrayBtn, hooks.viewResponseBtn]*.text == ['All frames', 'Before response', 'Gray', 'Response'] && [hooks.viewAllBtn, hooks.viewBaselineBtn, hooks.viewGrayBtn, hooks.viewResponseBtn].every { it.parent.is(hooks.viewSwitch) }
         assert [hooks.suggestBtn, hooks.acceptAllBtn, hooks.addRespondersBtn, hooks.continueBtn].every { it.visible } && !hooks.acceptAllBtn.enabled && hooks.suggestBtn.getUI().primary
-        assert hooks.recordingName.whole == 'views.tif' && hooks.showSwitches.keySet() == ['cells', 'unchecked', 'g0', 'g1', 'g2', 'background', 'g3', 'refused'] as Set
+        assert hooks.recordingName.whole == 'views.tif' && hooks.showSwitches.keySet() == ['cells', 'unchecked', 'g0', 'g1', 'g2', 'background', 'g3', 'strip', 'refused'] as Set
         // hovering over a cell shows what it is, but no trace
         hooks.rm.addRoi(new OvalRoi(16, 22, 16, 16)); hooks.refresh(true)
         assert hooks.hoverAt(24, 30).contains('Your cell 1') && hooks.trace.vals == null && !hooks.responseSeen() : 'No trace while choosing blind'
@@ -88,7 +88,7 @@ try {
         assert picture.getOverlay().size() == drawnAll && hooks.hiddenKinds == ['refused'] as Set && hooks.showSwitches.cells.part.on && !hooks.showSwitches.refused.part.on
         assert !hooks.hiddenLine.text.contains('Hidden') && hooks.hiddenLine.preferredSize.height == 0 : 'With everything shown that line takes no room'
         hooks.legendClicked('background', false); hooks.legendClicked('background', true)
-        assert hooks.hiddenKinds == ['cells', 'unchecked', 'g0', 'g1', 'g2', 'g3', 'refused'] as Set && picture.getOverlay().size() <= withoutCells : 'Double-click: only the background'
+        assert hooks.hiddenKinds == ['cells', 'unchecked', 'g0', 'g1', 'g2', 'g3', 'strip', 'refused'] as Set && picture.getOverlay().size() <= withoutCells : 'Double-click: only the background'
         hooks.legendClicked('background', false); hooks.legendClicked('background', true)
         assert hooks.hiddenKinds == ['refused'] as Set && picture.getOverlay().size() == drawnAll : 'Double-click again: everything'
         // grades: shape, size and brightness only; never "responds", whatever the rise
