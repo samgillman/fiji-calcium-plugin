@@ -228,6 +228,8 @@
       'In seconds: baseline ' + (base ? s(base[0]) + '–' + s(base[1]) : '?') + ' · stimulus ' + s(N + 1) + ' · response ' + (resp ? s(resp[0]) + '–' + s(resp[1]) : '?');
   }
   const FILES = ['timestamps', 'sensitivity', 'negative_control'];
+  /** The one fading correction there is, by the name the engine knows it under (analysis/runner.R, FADING_METHOD). */
+  const FADING_METHOD = 'typical_fade_scaled_per_cell';
   const NUMBERS = ['Baseline_start_s', 'Baseline_end_s', 'Stimulus_onset_s', 'Start_s', 'End_s', 'Floor_local_fraction', 'SD_multiplier', 'Min_duration_s', 'Consecutive_samples', 'Max_gap_s', 'Min_baseline_samples', 'Noise_floor_local_fraction', 'Expected_interval_s'];
   function expandWindow(row, legacy) {
     const w = clone(row);
@@ -364,6 +366,8 @@
     });
     // a setting of the analysis that the engine never sees: kept only while ticked, as the session keeps it
     if ($('automatic-marks').checked) draft.values.automatic_marks = true; else delete draft.values.automatic_marks;
+    // the fading correction: a setting the engine is given, by the name of its method; no key while it is off
+    if ($('fading-correction').checked) draft.values.fading_correction = FADING_METHOD; else delete draft.values.fading_correction;
     const overrides = $('field-overrides').value.trim();
     if (legacy) p.field_overrides = null;
     else { try { p.field_overrides = overrides ? JSON.parse(overrides) : null; } catch (_) { p.field_overrides = overrides; } }
@@ -374,6 +378,7 @@
     exactInput($('sampling_hz'), draft.values.sampling_hz);   // the F₀ frame boxes are made with the primary stimulus's rows
     for (const key of ['condition', 'biological_unit']) $(key).value = draft.values[key] || '';
     $('automatic-marks').checked = draft.values.automatic_marks === true;
+    $('fading-correction').checked = draft.values.fading_correction === FADING_METHOD;
     $('protocol-mode').value = draft.protocol.schema_version;
     $('protocol-name').value = draft.protocol.name; $('protocol-validation').value = draft.protocol.validation_status === 'legacy_unvalidated' ? 'user_defined' : draft.protocol.validation_status;
     $('field-overrides').value = draft.protocol.field_overrides ? JSON.stringify(draft.protocol.field_overrides, null, 2) : '';
@@ -916,6 +921,13 @@
   /** What Fiji says after a good finish of the analysis shown, while marks apply or when its run made an automatic mark (the
    *  message then names the cells marked, until the next run); null otherwise (finishLine says "Done."). */
   function saidNow() { const now = S.state, r = S.results; return now && r && (marked() || automaticMade(now.message)) && now.tone === 'good' && now.folder === r.folder ? (now.message || null) : null; }
+  /** Whether the analysis shown was run with "Correct for fading" ticked: said on the result itself, so that corrected figures
+   *  are never read as measured ones. */
+  const fadingRun = () => { const d = S.results && S.results.appliedDraft; return !!(d && d.values && d.values.fading_correction === FADING_METHOD); };
+  const fadingLine = () => fadingRun() ? '<span class="tile-line fading-on" title="This analysis was run with “Correct for fading” on (More settings). Each cell was divided by its share of the typical fade before the calls; fading_correction.csv in the results folder has one row per cell.">Corrected for fading (provisional)</span>' : '';
+  /** First pass: some of the measured cells were accepted together (or carried over) and no person has looked at them one by
+   *  one. Said under % responding until there are none; the figures are the same either way. */
+  const firstPassLine = () => { const f = S.results && S.results.tally && S.results.tally.firstPass; return f && f.notChecked > 0 ? '<span class="tile-line first-pass" title="Cells accepted together, carried over or put into the ROI Manager without a person looking at each one. “Check one by one” in Step 2 goes through them; then measure again.">' + escape('first pass: ' + f.notChecked + ' of ' + f.measured + ' cells not checked by a person') + '</span>' : ''; };
   /** Whether the analysis shown was run with "Mark possible passing objects as not responders" ticked. */
   const automaticRun = () => { const d = S.results && S.results.appliedDraft; return !!(d && d.values && d.values.automatic_marks === true); };
   /** Whether that run made at least one automatic mark: one is among the marks, or Fiji's message names the cells it marked,
@@ -1006,16 +1018,16 @@
     $('below-zero-label').hidden = !below; $('below-zero').checked = !!S.withoutBelowZero;
     $('below-zero-text').textContent = 'Leave out ' + below + (below === 1 ? ' cell' : ' cells') + ' below zero';
     const reason = unscorableReason();
-    if (!called()) { $('tile-responding').innerHTML = '<b>–</b><span>' + label + ': no cell got a call' + (reason ? ' (' + escape(reason.replace(/\.$/, '').toLowerCase()) + ')' : '') + '</span>'; }
+    if (!called()) { $('tile-responding').innerHTML = '<b>–</b><span>' + label + ': no cell got a call' + (reason ? ' (' + escape(reason.replace(/\.$/, '').toLowerCase()) + ')' : '') + '</span>' + firstPassLine() + fadingLine(); }
     else if (tally && tally.all) {
       const lines = [];
       if (tally.blind && tally.later && tally.blind.evaluable && tally.later.evaluable) lines.push(['Chosen blind: ' + said(tally.blind) + ' · added after the response was shown: ' + said(tally.later), 'Cells chosen before the response was seen, and cells added once it was shown']);
       if (tally.quiet && tally.quiet.evaluable) lines.push([tally.quiet.label + ': ' + said(tally.quiet), 'Cells that need a rise of ' + Math.round(100 * r.tally.quietRise) + ' % or less to respond. Noisier cells are set aside whether they responded or not']);
       // with review marks the figure is the one after review, and the count before review is beside it (as in the Fiji window)
       $('tile-responding').innerHTML = '<b>' + tally.all.share + '</b><span>' + label + ': ' + tally.all.responded + ' of ' + tally.all.evaluable + ' evaluable cells' + (tally.all.reviewed ? ' after review; ' + tally.all.before + ' before review' : '') + (S.withoutBelowZero && below ? ' · ' + below + ' below zero left out' : '') + '</span>'
-        + lines.map(([text, title]) => '<span class="tile-line" title="' + escape(title) + '">' + escape(text) + '</span>').join('');
+        + lines.map(([text, title]) => '<span class="tile-line" title="' + escape(title) + '">' + escape(text) + '</span>').join('') + firstPassLine() + fadingLine();
     }
-    else $('tile-responding').innerHTML = '<b>' + decimal(percent, 1, true) + '</b><span>' + all + '</span>';
+    else $('tile-responding').innerHTML = '<b>' + decimal(percent, 1, true) + '</b><span>' + all + '</span>' + firstPassLine() + fadingLine();
     $('tile-registered').firstChild.textContent = whole('Registered'); $('tile-excluded').firstChild.textContent = whole('Excluded'); $('tile-unscorable').firstChild.textContent = whole('Unscorable');
     for (const [id, key] of [['tile-excluded', 'Excluded'], ['tile-unscorable', 'Unscorable']]) $(id).classList.toggle('zero', whole(key) === '0');
   }

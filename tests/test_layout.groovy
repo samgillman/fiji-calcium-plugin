@@ -124,6 +124,13 @@ try {
                 assert ui.nextLine.height == 2 * line : 'One line of words, room for two'
                 ui.nextLine.setText('<html><b>Next:</b> ' + ('word ' * 22) + '</html>'); ui.frame.validate()
                 assert ui.nextLine.height == 2 * line && SwingUtilities.convertPoint(ui.suggest.parent, ui.suggest.location, ui.choose.body).y == shortTop : 'Two lines of words: nothing under them moved'
+                // The longest sentences the step says, with a three-figure count, are within the two lines.
+                ['click the dashed outlines that are real cells, or <b>Accept unsure too (888)</b>. Then <b>Add cells that respond…</b> and <b>Continue to measure</b>.',
+                 'click the dashed outlines that are real cells, or <b>Accept unsure too (888)</b>. Then <b>Add cells that respond…</b> or <b>Continue to measure</b>.',
+                 'click the dashed outlines that are real cells, or <b>Accept unsure too (888)</b>, then <b>Continue to measure</b>.'].each { String said ->
+                    ui.nextLine.setText('<html><b>Next:</b> ' + said + '</html>'); ui.frame.validate()
+                    assert ui.nextLine.height == 2 * line && SwingUtilities.convertPoint(ui.suggest.parent, ui.suggest.location, ui.choose.body).y == shortTop : 'More than two lines: ' + said
+                }
                 ui.nextLine.setText('<html>' + ('several words that have to wrap ' * 12) + '</html>'); ui.frame.validate()
                 int wide = ui.nextLine.height; assert wide > 2 * line : 'A sentence that needs more than two lines still gets them'
                 // The four actions keep their places and sizes whatever they say and whichever is the blue one.

@@ -31,7 +31,11 @@ class AnalysisBundleTests(unittest.TestCase):
                     archive.writestr(entry, data)
             data = output.getvalue()
             changed = re.sub(r'HASH = "[a-f0-9]{64}"', 'HASH = "' + hashlib.sha256(data).hexdigest() + '"', source)
-            return re.sub(r'DATA = "[A-Za-z0-9+/=]+"', 'DATA = "' + base64.b64encode(data).decode() + '"', changed)
+            # the engine travels in parts of at most 60000 characters (a string constant holds 65535)
+            text = base64.b64encode(data).decode(); parts = [text[i:i + 60000] for i in range(0, len(text), 60000)]
+            start = changed.index(embed_analysis.START); end = changed.index(embed_analysis.END, start)
+            block = re.sub(r'PARTS = \[.*?\]', lambda m: 'PARTS = [\n        "' + '",\n        "'.join(parts) + '"]', changed[start:end], count=1, flags=re.S)
+            return changed[:start] + block + changed[end:]
         with tempfile.TemporaryDirectory() as directory:
             plugin = Path(directory) / 'plugin.groovy'
             files = embed_analysis.sources()

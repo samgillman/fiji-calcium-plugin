@@ -1,5 +1,5 @@
 Ca²⁺ IMAGING (WANG LAB)
-A plugin for Fiji / ImageJ: calcium imaging, cells step by step.  Version 2026.12.14.3.
+A plugin for Fiji / ImageJ: calcium imaging, cells step by step.  Version 2026.12.15.1.
 
 STEP 4 — LOCAL SIMPLECA ANALYSIS
 After Measure and save, press Open analysis page. Step 4 opens as a page in your browser, served
@@ -297,6 +297,34 @@ and counted by the plugin.
               never carried over: with the option on, each new analysis marks the flagged responders
               again, so a mark you removed comes back at the next analysis. Manual marks carry over
               as before.
+  Fading      Correct for fading (provisional): a tick box under More settings on the page, in the
+              card Fading on the Protocol tab in the Fiji window, off at first. Off, the traces are
+              analysed as measured and nothing of the option is written anywhere. On, the fall in
+              brightness that the cells of the recording share is taken out of every cell before
+              F/F₀ is calculated, in three steps. The typical cell: at each frame the median over
+              the cells of F divided by its own F₀. The typical fade: the curve closest to that
+              median that never rises (so a response most cells share cannot be read as recovery),
+              scaled to 1 over the F₀ frames. Each cell: one number, how much of the typical fade it
+              shows, fitted over the whole trace so that a rise of some frames barely moves it;
+              the cell is then divided by 1 minus that number times the typical fade. A cell that
+              does not fade is left almost as it was.
+              Left as measured, with the reason in fading_correction.csv: every cell when the
+              typical cell fades by less than 2 %; a cell whose fitted fade passes 80 %; a cell
+              without F₀ above zero, with missing samples or without local background. With
+              fewer than 20 usable cells the analysis stops and says to untick the box.
+              The result tile then reads "Corrected for fading (provisional)", and the run folder
+              holds fading_correction.csv (per cell: corrected or not, its share of the typical
+              fade, the fitted fade at the end in percent), fading_typical_cell.csv (the typical
+              cell and its curve per frame) and fading_corrected_fluorescence.csv (what was
+              normalized). input_corrected_fluorescence.csv stays the measured table, and the
+              manifest names the method, typical_fade_scaled_per_cell.
+              What it is not. It is provisional: tried on the 16 recordings of 14 Dec 2026 only,
+              with no recording where the true answer is known. It removes the shared shape of
+              the fall, not every drift: a cell that drifts in its own way is then called in
+              either direction, and more so the longer the response window. End the response
+              window where the response is expected; a window to the end of a long recording is
+              not to be trusted with the correction on. Compare the two analyses of a recording,
+              with and without, before reporting a percentage.
   Option off  With it off, calls, counts and percentages are as in 2026.11.24.1. The call checks
               table gains the last column QC_flags, the flags of crosses the cell, and in Detail
               "also crosses the cell ..." or "crossing not checked: ..." where they apply. Save plots
@@ -391,7 +419,35 @@ HOW TO USE IT
              red           very bright: probably precipitate
          Move the mouse over an outline to read the measurements behind its grade and to see its
          gray value over time. "Accept likely" takes every cyan outline at once; go
-         through them afterwards and remove the wrong ones.
+         through them afterwards and remove the wrong ones. When no cyan outline is left, the
+         same button reads "Accept unsure too (12)" with the number of grey dashed outlines
+         still offered. It asks once, then takes them all; Undo takes them all back. Use it
+         in a dense, bright dish where most dashed outlines are cells, and look through them
+         afterwards. Red outlines are never taken in one go: click the ones that are cells.
+       - Cells taken with Accept likely or Accept unsure too are YELLOW: "not yet checked". Nobody
+         has looked at them one by one, and the saved tables say so (first pass). A cell you click
+         or draw is white: a person chose it. Measuring is never held back by yellow cells.
+       - To check them: press "Check one by one" (the blue button after accepting together). The
+         picture zooms to one outline at a time, drawn in orange, and one key decides:
+             K  keep           the outline becomes a white cell, checked by a person
+             N  not a cell     it is taken out (a suggestion is refused) and does not come back
+                               when cells are suggested again
+             R  redraw         draw the right outline on the picture (Oval or Freehand); it takes
+                               the cell's place, name and ID when you let go of the mouse, or press
+                               Enter. Esc keeps the old outline.
+             S  skip           decide later: skipped outlines come back at the end
+             B  back           the outline before, to change its decision
+             H  (hold)         hides every outline while held, to see the cell itself
+             Esc               stops; everything decided so far stays
+         The keys work while the picture or the plugin window is in front. While checking, no key
+         reaches Fiji from the picture (t, the arrows and Delete would add, move or delete outlines).
+         The walk goes through the yellow cells and the suggestions still on offer, row by row
+         across the picture. Each decision is one step that Undo takes back, and Undo shows that
+         outline again. Nothing is measured and no trace is shown while checking, so checking keeps
+         blind choosing blind. With every outline decided the button reads "Check every cell again
+         (N)": a second look at every cell, which changes nothing you have decided unless you do.
+       - Outlines you said are not cells are kept aside, grey and dotted, under the Show switch
+         "not cells" (off at first). While they are shown, a click on one takes that decision back.
        - To draw: press Oval or Freehand, draw around a cell, then press "Add outline" (or t).
          Drawing and clicking can be mixed freely.
        - Accepted cells have WHITE outlines with a thick BLACK outer border, distinct from all
@@ -405,6 +461,15 @@ HOW TO USE IT
          Up to 20 plugin edits can be undone, preserving cell order and names. Edits made directly in
          the ROI Manager, including adding with t, clear this history rather than being overwritten.
          To remove a group, select several cells in the ROI Manager and press Remove selected.
+       - Your cells are kept on disk as you work, in the results folder:
+         <recording>_cells_in_progress.zip (the outlines) and .csv (how each was chosen, whether a
+         person checked it, and the outlines refused). They are written at most every 5 seconds,
+         and when the window closes or the recording changes. The next time the plugin starts on the
+         same recording, Step 2 offers "Continue where you stopped". Nothing is loaded unless you
+         press it; it is one change that Undo takes back. Choosing cells afresh instead keeps the
+         earlier sitting's files as <recording>_cells_in_progress_earlier.zip and .csv. Cells chosen
+         blind stay "chosen blind" in a second sitting only if it is blind on the same frames and the
+         response was never shown; once it was, every cell added later counts as chosen after it.
      Each cell's background area appears in blue. Click a cell to see only its own background.
        - "Leave out cells within 40 px of the edge" is ticked at the start. While it is
          ticked, suggestions at the edge are not shown, a drawn outline at the edge is not added,
@@ -426,7 +491,17 @@ In the results folder, in a subfolder named after the recording:
   ..._gray_values_background_corrected_native.csv
                                                   full-precision raw-minus-background input for Step 4.
   ..._roi_registry.csv                            all accepted IDs, geometry hashes, edge exclusions,
-                                                  local background counts and selection basis.
+                                                  local background counts and selection basis; then
+                                                  how each cell was chosen: Chosen_how (clicked
+                                                  suggestion, accepted together, suggestion kept one by
+                                                  one, drawn by hand, carried over, drawn before the
+                                                  plugin started, added in the ROI Manager),
+                                                  Suggestion_grade, Checked_by_person (true/false),
+                                                  Checked_how (clicked, drawn, kept one by one,
+                                                  redrawn or reshaped) and Shape_changed.
+  ..._outlines_looked_at_not_cells.csv / .zip     the outlines a person looked at and said are not
+                                                  cells: what each was, its grade and whether the
+                                                  response had been shown. Only when there are any.
   ..._accepted_rois.zip                           all accepted outlines, including premeasurement exclusions.
   ..._for_SimpleCa_every_cell_kept.csv            legacy intensity-lifted diagnostic table. Do not use
                                                   it for fractional amplitude or responder percentages.
@@ -522,7 +597,8 @@ All of it uses Fiji's ordinary commands; the same steps can be done by hand from
                        alone and 57 / 86 / 45 / 36 % with 0-8 alone. No single cap was best on all
                        four. The cost is 25-55 % more suggestions to review.
   Order in Step 2      The blue "Next:" line at the top of Step 2 always names the one thing to do:
-                       Suggest cells, Accept likely, click the dashed outlines that are cells, then
+                       Suggest cells, Accept likely, click the dashed outlines that are cells (or
+                       take them all with Accept unsure too), then
                        Add cells that respond… and Continue to measure. In a recording with a response,
                        Add cells that respond… is the highlighted step after the blind cells: blind
                        selection alone leaves cells that only show when they respond without an outline
@@ -546,9 +622,23 @@ All of it uses Fiji's ordinary commands; the same steps can be done by hand from
                        precipitate? = very bright and no rise of its own; unsure = the rest.
   Show                 One switch per kind drawn on the picture (your cells, likely a cell, unsure,
                        background, precipitate?, responds). Click one to hide or show that kind;
-                       double-click to see only that kind (again for everything).
+                       double-click to see only that kind (again for everything). "not checked" (the
+                       yellow cells) is in the row while there are any; "not cells" (the outlines you
+                       refused, off at first) once you have refused one.
   The four actions     Suggest cells, Accept likely, Add cells that respond... and Continue to measure keep
                        their places. The blue one is the next to press; a gray one cannot be pressed now.
+                       "Check one by one" has its own row under them and is the blue one after
+                       Accept likely; while checking, its row holds Keep, Not a cell, Redraw, Skip, Back
+                       and Stop checking.
+  First pass           A cell nobody looked at one by one (accepted together, carried over from another
+                       recording, or put into the ROI Manager without being drawn on this picture) is
+                       "not yet checked". Measure and save says how many there were ("Checked by a
+                       person: … : first pass." in ..._what_was_done.txt), the registry says which, and
+                       Step 4 shows "first pass: N of M cells not checked by a person" on the result
+                       tile. Checking one by one changes no measurement: the same outlines give the
+                       same tables, byte for byte, however they were chosen.
+                       Accept likely reads "Accept unsure too (N)" once no likely outline is left and
+                       unsure ones are; that one is an offer and is never the blue button.
   Step 4 start values  The frames confirmed for blind selection become the baseline and the stimulus is
                        taken to follow their last frame (more than 30 frames: the last 20 are the resting
                        baseline). Otherwise the frames before the rise the plugin found. The settings
@@ -558,8 +648,8 @@ All of it uses Fiji's ordinary commands; the same steps can be done by hand from
                        views. "View options" on the picture opens the outline, cell number and zoom
                        controls. "Plot options" opens All traces, Thresholds, Signal and the Y axis.
                        "More settings" under Timing holds the labels for the output, recorded
-                       timestamps, the rule type and protocol file, diagnostic files and review
-                       marks. Each stays open or closed as you left it.
+                       timestamps, the rule type and protocol file, diagnostic files, review
+                       marks and the correction for fading. Each stays open or closed as you left it.
                        The plot opens on "Responders vs non-responders": the average of the cells
                        that responded against the average of those that did not. "Average" is the
                        mean trace (with SEM) of all cells, or of the group chosen under Show, and
@@ -692,6 +782,22 @@ audited cells: look through them and remove the wrong ones.
 On four recordings whose outlines had been reviewed one by one (1396 outlines), the share that
 reviewers accepted as cells was: responds 83 %, likely 80 %, unsure 41 %, probably precipitate 12 %.
 So the grades help, but about one in five cyan outlines is still not a cell. You decide.
+"Accept unsure too" takes every unsure outline still offered at once: not the ones at the edge
+while "Leave out cells at the picture's edge" is ticked, not one that overlaps a cell you
+already have, and never the ones graded "very bright: probably precipitate". In the four
+recordings above about 4 in 10 unsure outlines were cells, so there it would add more wrong
+outlines than right ones. In the dense dishes of 14 Dec 2026 (16 recordings, 1451 unsure
+outlines taken, not reviewed one by one) most of them behaved as cells do: in the two NGF
+dishes of one group 64 of 90 and 78 of 92 of them responded to ionomycin, against 100 of 142
+and 160 of 176 of the likely ones. They are dimmer, though: 345 of the 1451 had no resting
+signal above their local background and could not be scored, against 72 of 2123 likely ones,
+and with capsaicin 29 of 285 of them responded against 36 of 642 likely ones. So taking them
+changes a result: look through them afterwards. The log of Measure and save says how many of
+the measured cells were suggestions of each grade, so a set taken this way can be told from
+one clicked one by one.
+"Check one by one" is the way to look through them: each outline taken together is yellow until a
+person keeps, redraws or refuses it, and the registry records which cells a person checked. The
+grades only order the work; the person has the final word on every cell that is measured.
 
 HOW LONG THE SUGGESTIONS TAKE
 Cellpose is fast only with a graphics chip it can use: the chip in Apple-silicon Macs, or an NVIDIA
