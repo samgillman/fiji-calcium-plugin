@@ -1,0 +1,316 @@
+// Ionomycin spots in the plugin window: the button (the chooser starts in the recording's folder), the Show switch "ionomycin
+// spots" (on once there are spots), the marks on the picture, the counts in the status line (suggestions hidden by their Show
+// switch left out, as Check one by one leaves them out), Check one by one with the doubtful outlines first, Next spot in no
+// outline (the strongest first, numbered on when a cell is drawn), the join proposals, recordings that are refused (another
+// field, the recording itself, too little memory), spots from the frames that rose most (doubtful-first off), what Measure and
+// save writes, and a later measurement without spots (the earlier list removed, and said). While cells are chosen blind the
+// button asks first, and the spots end blind choosing: cells added afterwards are not counted as blind, in this sitting and
+// in the next one. For the same outlines the raw, background and corrected tables are the same with and without spots, and
+// the registry only gains its last column. Driven through the whole plugin on small synthetic recordings; no window is shown.
+import ij.*
+import ij.gui.*
+import ij.plugin.frame.RoiManager
+import ij.process.*
+import javax.swing.*
+import java.awt.Color
+import java.awt.event.KeyEvent
+import java.util.concurrent.TimeUnit
+
+String pluginPath = 'scripts/Plugins/Calcium Imaging/Calcium_Cells_Step_By_Step.groovy'
+def onUI = { Closure c -> SwingUtilities.invokeAndWait(c as Runnable) }
+def clean = { s -> s == null ? '' : s.toString().replaceAll('<[^>]+>', ' ').replaceAll('&nbsp;', ' ').replaceAll('\\s+', ' ').trim() }
+def work = new File('build/test-output/spots-window').absoluteFile; work.deleteDir(); work.mkdirs()
+
+// Nothing may appear on screen. A window that opens all the same is closed at once and fails the test.
+def appeared = Collections.synchronizedList([])
+java.awt.Toolkit.defaultToolkit.addAWTEventListener({ event ->
+    if (event.ID == java.awt.event.WindowEvent.WINDOW_OPENED) { appeared << ('' + event.window); event.window.dispose() }
+} as java.awt.event.AWTEventListener, java.awt.AWTEvent.WINDOW_EVENT_MASK)
+
+// One field, 400 x 320, twelve round cells in three rows: the recording of the test drug (30 frames, nothing rises) and the
+// ionomycin recording (40 frames, 2 px right and 1 px down; every cell but the last rises from frame 20 on). And another field.
+int w = 400, h = 320
+List CELLS = (0..<12).collect { int i -> [70 + (i % 4) * 90, 70 + ((int) (i / 4)) * 90] }   // at least 58 px from every edge
+def recording = { String title, int frames, int riseFrom, int dx, int dy, long seed, boolean other = false, Collection risers = (0..10) ->
+    def random = new Random(seed); def stack = new ImageStack(w, h)
+    List where = other ? (0..<12).collect { [30 + new Random(99 + it).nextInt(w - 60), 30 + new Random(7 + it).nextInt(h - 60)] } : CELLS
+    (1..frames).each { int f ->
+        float[] px = new float[w * h]
+        for (int i = 0; i < px.length; i++) px[i] = (float) (300 + 4 * random.nextGaussian())
+        where.eachWithIndex { c, int i -> double amp = 40 + (riseFrom > 0 && f >= riseFrom && i in risers ? 60 : 0)
+            for (int y = -20; y <= 20; y++) for (int x = -20; x <= 20; x++) { int xx = (c[0] as int) + dx + x, yy = (c[1] as int) + dy + y; if (xx >= 0 && yy >= 0 && xx < w && yy < h) px[yy * w + xx] += (float) (amp * Math.exp(-(x * x + y * y) / 72d)) } }
+        def ip = new ShortProcessor(w, h); for (int i = 0; i < px.length; i++) ip.set(i, (int) Math.round(px[i]))
+        stack.addSlice('' + f, ip) }
+    new ImagePlus(title, stack)
+}
+def outline = { List c, int r = 12 -> new OvalRoi((c[0] as int) - r, (c[1] as int) - r, 2 * r, 2 * r) }
+def suggestion = { Roi roi, int grade -> def b = roi.getBounds(); [roi: roi, grade: grade, ev: [grade, 452, 0, 0, 5, 0, 0, 0] as double[], cx: (int) b.getCenterX(), cy: (int) b.getCenterY(), edge: false, blind: false] }
+
+RoiManager manager
+ij.macro.Interpreter.batchMode = true
+Prefs.set('calcium.steps.check_updates', false)
+if (new File('/usr/bin/false').canExecute()) Prefs.set('calcium.steps.cellpose_python', '/usr/bin/false')   // Cellpose is never run here
+onUI { manager = new RoiManager(false) }
+RoiManager.metaClass.constructor = { boolean hidden -> manager }
+List asked = []                 // the questions the plugin asked, and the answer the test gives (null: the window is closed)
+Closure answer = { String title, String text -> null }
+def start = { ImagePlus imp, boolean blind = false ->
+    Script script = new GroovyShell(getClass().classLoader, new Binding()).parse(new File(pluginPath))
+    def loader = script.getClass().classLoader, binding = new Binding([CALCIUM_TEST_GUI: true]); script.setBinding(binding)
+    def Start = loader.loadClass('CalciumStartDialog')
+    Start.metaClass.static.ask = { List labels, String pre, String folder, String fromDisk = null -> [recording: labels.find { it.contains(':  ' + imp.title + '   (') }, look: false, blind: blind, folder: work.path, file: null] }
+    Start.metaClass.static.askBlindFrames = { def steps -> [1, 10] as int[] }
+    def Outlines = loader.loadClass('CalciumOutlines')
+    Outlines.metaClass.static.ask = { java.awt.Component parent, String title, String text, List choices -> asked << [title: title, text: text]; String said = answer(title, text); said == null ? -1 : choices.indexOf(said) }
+    script.run()
+    [hooks: binding.getVariable('hooks'), loader: loader]
+}
+def measure = { hooks ->
+    onUI { hooks.go.doClick() }
+    long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(120); boolean busy = true
+    while (busy && System.nanoTime() < end) { Thread.sleep(50); onUI { busy = !hooks.go.isEnabled() } }
+    assert !busy : 'Measure and save did not finish'
+    onUI { }
+}
+def file = { hooks, String ending -> File dir = hooks.outDir; new File(dir, dir.name + ending) }
+def table = { hooks, String ending -> file(hooks, ending).getText('UTF-8').readLines().collect { String line -> line.split(',', -1) as List } }
+def findSpots = { hooks ->
+    onUI { hooks.spotsBtn.doClick() }
+    long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(120); boolean busy = true
+    while (busy && System.nanoTime() < end) { Thread.sleep(50); onUI { busy = !hooks.spotsBtn.isEnabled() } }
+    assert !busy : 'Finding the spots did not finish'
+    onUI { }
+}
+
+try {
+    // the recording of the test drug comes from a file, so that the chooser can start in its folder
+    File drugFile = new File(work, 'dish 1/drug.tif'); drugFile.parentFile.mkdirs()
+    IJ.saveAsTiff(recording('drug.tif', 30, 0, 0, 0, 1L), drugFile.path)
+    ImagePlus imp = IJ.openImage(drugFile.path); imp.show()
+    def a = start(imp); def hooks = a.hooks
+    def Spots = a.loader.loadClass('CalciumSpots')
+    String askedIn = 'not asked'; ImagePlus next = null; String chosenPath = null
+    Spots.chooseFile = { String folder -> askedIn = folder; chosenPath ?: (next == null ? null : '/data/dish 1/' + next.title) }
+    Spots.open = { String path -> next }
+    // outlines: cells 0-3 accepted together; suggestions: one around cells 4 and 5 together (two spots), one on cell 7, one on
+    // empty glass that touches the outline of cell 7 (no spot), one on cell 11, which did not rise with ionomycin (no spot);
+    // cells 6, 8, 9 and 10 have no outline
+    Roi both = new OvalRoi(CELLS[4][0] - 14, CELLS[4][1] - 14, 118, 28)
+    Roi glass = new OvalRoi(CELLS[7][0] - 12 - 24, CELLS[7][1] - 12, 24, 24)
+    onUI {
+        hooks.proposals.addAll(CELLS.take(4).collect { suggestion(outline(it), 1) } + [suggestion(both, 2), suggestion(outline(CELLS[7]), 2), suggestion(glass, 2), suggestion(outline(CELLS[11]), 2)])
+        hooks.refresh(true)
+        assert hooks.acceptAll() == 4
+        assert !hooks.spotsLine.visible && !hooks.spotsRow.visible && hooks.spotsLegend.parent == null : 'Nothing of the spots shows before they are asked for'
+        assert !clean(hooks.status.text).contains('Ionomycin') && clean(hooks.hiddenLine.text) == ''
+        hooks.spotsBtn.doClick()                                            // the chooser is cancelled: nothing changes
+        assert askedIn == drugFile.parentFile.path : 'The chooser starts in the folder of the recording: ' + askedIn
+        assert hooks.spots() == null && !hooks.spotsLine.visible && !hooks.spotsRow.visible
+    }
+    // measured once without spots: these tables must not change when spots are found
+    measure(hooks)
+    Map before = ['_gray_values_raw.csv', '_background_next_to_each_cell.csv', '_gray_values_background_corrected_native.csv', '_gray_values_background_corrected_for_SimpleCa.csv'].collectEntries { [it, file(hooks, it).bytes] }
+    List registryBefore = table(hooks, '_roi_registry.csv')
+    assert !file(hooks, '_ionomycin_spots.csv').exists() && registryBefore[0].last() == 'Shape_changed'
+    assert !file(hooks, '_what_was_done.txt').text.contains('Ionomycin spots')
+
+    // ---- the spots ----
+    next = recording('ionomycin.tif', 40, 20, 2, 1, 2L)
+    findSpots(hooks)
+    def spots = null
+    onUI {
+        spots = hooks.spots()
+        assert spots != null && spots.refused == null && spots.dx == 2 && spots.dy == 1 && spots.finder
+        assert spots.count == 11 && spots.groups == 11 : 'One spot on each cell that rose: ' + spots.count
+        assert (0..<11).every { i -> (0..<spots.count).any { Math.hypot(spots.x[it] - CELLS[i][0], spots.y[it] - CELLS[i][1]) <= 2 } } : 'The spots sit on the cells, the shift taken off'
+        assert hooks.spotsLine.visible && hooks.spotsRow.visible && hooks.spotsLegend.parent != null && hooks.spotsLegend.on && !hooks.hiddenKinds.contains('spots') : 'The Show switch "ionomycin spots" is in the row and on'
+        assert asked.isEmpty() && hooks.spotsSeen() != null && !hooks.spotsEndedBlind() : 'Not choosing blind: nothing is asked, and nothing about blind choosing changes'
+        assert hooks.spotsFirstBox.selected : 'The spots mark most outlines: doubtful outlines first'
+        String line = clean(hooks.spotsLine.text)
+        assert line.startsWith('11 ionomycin spots (11 after joining two spots of one cell) from ionomycin.tif, frames ') && line.contains('that field sits 2 px right and 1 px down of this one, taken off') : line
+        assert line.contains('Whether a cell rose there can go with its response to the test drug. Nothing changes because of them.') && !line.contains('say nothing') && !line.contains('response finder found no response') : line
+        def drawn = hooks.steps.colourPic.getOverlay().toArray()
+        assert drawn.count { it.fillColor == Spots.MARK } == 11 && drawn.count { it.fillColor == Color.black } == 11 : 'A pink dot with a black rim on every spot'
+        // cells 0-3 hold one each; the outline around cells 4 and 5 holds two; on 7: one; the glass and cell 11: none.
+        // In no outline: the spots of cells 6, 8, 9 and 10.
+        String status = clean(hooks.status.text)
+        assert status.contains('Ionomycin spots (joined spots count once): 2 of 8 outlines hold none, 1 two or more; 4 lie in no outline') : status
+        assert drawn.count { it instanceof OvalRoi && it.strokeColor == Spots.MARK && it.fillColor == null } == 4 : 'A ring around each spot in no outline'
+        // suggestions hidden by their Show switch count as Check one by one counts them: not at all (the unsure ones here)
+        hooks.legendClicked('g2', false)
+        assert clean(hooks.status.text).contains('Ionomycin spots (joined spots count once): 0 of 4 outlines hold none, 0 two or more; 7 lie in no outline') : clean(hooks.status.text)
+        assert hooks.steps.colourPic.getOverlay().toArray().count { it instanceof OvalRoi && it.strokeColor == Spots.MARK && it.fillColor == null } == 7 && hooks.openItems().size() == 4
+        hooks.legendClicked('g2', false)
+        assert clean(hooks.status.text).contains('2 of 8 outlines hold none')
+        // moving the mouse over an outline says how many spots it holds
+        assert hooks.hoverAt(CELLS[4][0], CELLS[4][1]).contains('Ionomycin spots inside: 2.') && hooks.hoverAt(CELLS[0][0], CELLS[0][1]).endsWith('<br>Ionomycin spots inside: 1.')
+        // the switch hides and shows them
+        hooks.legendClicked('spots', false)
+        assert hooks.steps.colourPic.getOverlay().toArray().count { it.fillColor == Spots.MARK } == 0 && clean(hooks.hiddenLine.text).contains('ionomycin spots')
+        hooks.legendClicked('spots', false)
+        assert hooks.steps.colourPic.getOverlay().toArray().count { it.fillColor == Spots.MARK } == 11
+        // Check one by one: the outlines with no spot or two or more first (both, glass, cell 11), then the others in their rows
+        List order = hooks.openItems().collect { it.roi.getBounds() }
+        assert order.take(3) as Set == [both.getBounds(), glass.getBounds(), outline(CELLS[11]).getBounds()] as Set && order.size() == 8 : order
+        assert order == [both, glass, outline(CELLS[11]), outline(CELLS[0]), outline(CELLS[1]), outline(CELLS[2]), outline(CELLS[3]), outline(CELLS[7])]*.getBounds() : order
+        hooks.spotsFirstBox.setSelected(false)
+        assert hooks.openItems().collect { it.roi.getBounds() } == [outline(CELLS[0]), both, outline(CELLS[1]), outline(CELLS[2]), glass, outline(CELLS[3]), outline(CELLS[7]), outline(CELLS[11])]*.getBounds() : 'Unticked: the rows of the picture, as before'
+        hooks.spotsFirstBox.setSelected(true)
+        hooks.checkBtn.doClick()
+        String said = clean(hooks.walkLine.text)
+        assert said.startsWith('1 of 8.') && said.contains('Ionomycin spots inside: 2.') && said.contains('The 3 outlines with no ionomycin spot or with two or more come first.') : said
+        assert hooks.walk() != null && hooks.walk().shape.getBounds() == both.getBounds() : 'The walk starts with a doubtful outline'
+        assert !hooks.nextSpotBtn.enabled && !hooks.spotsBtn.enabled : 'Next spot and the spots button wait while checking'
+        assert hooks.walkKey(KeyEvent.VK_ESCAPE, true); hooks.walkKey(KeyEvent.VK_ESCAPE, false)
+        assert hooks.walk() == null && hooks.nextSpotBtn.enabled
+        // Next spot in no outline: each of the four in turn, the strongest first, then the picture as it was. A cell drawn around
+        // the first one does not start the count again.
+        def scoreAt = { List c -> spots.score[(0..<spots.count).find { Math.hypot(spots.x[it] - c[0], spots.y[it] - c[1]) <= 2 }] }
+        List strongest = [CELLS[6], CELLS[8], CELLS[9], CELLS[10]].sort { p, q -> scoreAt(q) <=> scoreAt(p) }
+        List seen = []
+        hooks.nextSpotBtn.doClick(); seen << clean(hooks.spotsLine.text)
+        assert seen[0].startsWith('Spot 1 of 4 in no outline (the strongest first), ringed, at x ') && seen[0].contains('There are 4 spots in no outline and 8 outlines. On a dim recording many spots in no outline are not cells') : seen[0]
+        hooks.steps.colourPic.setRoi(outline(strongest[0], 16)); hooks.addBtn.doClick()     // a cell drawn there
+        assert manager.getCount() == 5 && clean(hooks.status.text).contains('3 lie in no outline')
+        (2..4).each { hooks.nextSpotBtn.doClick(); seen << clean(hooks.spotsLine.text) }
+        assert seen.collect { it.find(/Spot (\d) of (\d)/) { m, k, n -> k + '/' + n } } == ['1/4', '2/4', '3/4', '4/4'] : seen
+        assert seen.collect { def at = (it =~ /at x (\d+), y (\d+)/); [at[0][1] as int, at[0][2] as int] } == strongest : 'The strongest first: ' + seen
+        hooks.nextSpotBtn.doClick()
+        assert clean(hooks.spotsLine.text).startsWith('That was the last of the 4 spots in no outline')
+        hooks.undoBtn.doClick()                                                              // the drawn cell is taken back
+        assert manager.getCount() == 4 && clean(hooks.status.text).contains('4 lie in no outline')
+        // the join proposals (not on a key): the glass touches the outline on cell 7, which holds a spot
+        List joins = hooks.spotJoins()
+        assert joins.size() == 1 && joins[0].empty.getBounds() == glass.getBounds() && joins[0].full.getBounds() == outline(CELLS[7]).getBounds() : joins.collect { [it.empty.getBounds(), it.full.getBounds()] }
+        assert hooks.proposals.size() == 8 && manager.getCount() == 4 : 'Nothing was added, removed or joined because of the spots'
+    }
+    println 'PASS: the spots are found and shown (Show switch on), counted in the status line, doubtful outlines come first in Check one by one, Next spot in no outline visits each, a join is proposed, nothing is changed'
+
+    // another field: refused with the reason, and the spots there were stay
+    next = recording('other.tif', 40, 20, 0, 0, 3L, true)
+    findSpots(hooks)
+    onUI {
+        String line = clean(hooks.spotsLine.text)
+        assert line.startsWith('No spots from other.tif: its first 10 frames do not show the same field as this recording') && line.endsWith('The spots from ionomycin.tif stay.') : line
+        assert hooks.spots().is(spots)
+    }
+    // the recording the cells are chosen on, chosen as its own ionomycin recording: refused before it is opened
+    chosenPath = drugFile.path
+    findSpots(hooks)
+    onUI {
+        String line = clean(hooks.spotsLine.text)
+        assert line == 'No spots from drug.tif: it is this recording itself, so its spots would show the response to the test drug; choose the ionomycin (or KCl) recording of the same field. The spots from ionomycin.tif stay.' : line
+        assert hooks.spots().is(spots)
+    }
+    chosenPath = null
+    // too little memory to open the second recording: said in plain words, and the spots there were stay
+    Spots.open = { String path -> throw new OutOfMemoryError('Java heap space') }
+    findSpots(hooks)
+    onUI {
+        String line = clean(hooks.spotsLine.text).replace('&gt;', '>').replace('&amp;', '&')
+        assert line.startsWith('No spots from other.tif: Fiji has too little memory to open it beside this recording (') && line.contains(' MB; Edit > Options > Memory & Threads).') && line.endsWith('The spots from ionomycin.tif stay.') : line
+        assert hooks.spots().is(spots) && hooks.spotsBtn.enabled
+    }
+    Spots.open = { String path -> next }
+    println 'PASS: a recording of another field is refused with its reason, and one Fiji has too little memory for is named so; the spots there were stay'
+
+    // ---- Measure and save with the spots ----
+    measure(hooks)
+    before.each { String ending, byte[] bytes -> assert Arrays.equals(file(hooks, ending).bytes, bytes) : ending + ' changed with the spots' }
+    List registry = table(hooks, '_roi_registry.csv')
+    assert registry[0] == registryBefore[0] + ['Ionomycin_spots'] && registry.drop(1).collect { it.dropRight(1) } == registryBefore.drop(1) : 'The registry only gains its last column'
+    assert registry.drop(1).collect { it.last() } == ['1', '1', '1', '1']
+    List rows = table(hooks, '_ionomycin_spots.csv')
+    assert rows[0] == ['Spot', 'x', 'y', 'score', 'joined_with'] && rows.size() == 12 && rows.drop(1).every { it[4] == '' }
+    String record = file(hooks, '_what_was_done.txt').text
+    assert record.contains('Ionomycin spots: 11 spots from ionomycin.tif (40 frames)') && record.contains('Ionomycin spots in the measured cells (joined spots count once): 0 of the 4 cells hold none and 0 two or more; 7 lie in no cell') && record.contains('can go with its response to the test drug') && !record.contains('say nothing') : record.readLines().findAll { it.startsWith('Ionomycin') }
+    assert record.readLines().any { it.startsWith('Ionomycin spots were shown while the cells were chosen: first at ') && it.contains(', with 4 outlines held then.') && !it.contains('ended blind choosing') } : record.readLines().findAll { it.startsWith('Ionomycin') }
+    println 'PASS: Measure and save writes the spots and their count in each cell; for the same outlines the raw, background and corrected tables are byte for byte the same'
+
+    // spots from the frames that rose most (its response finder finds no response: only two cells rise): said in the window,
+    // and doubtful outlines do not come first; spots that the response finder found tick it again
+    next = recording('few.tif', 40, 20, 2, 1, 4L, false, [0, 7])
+    findSpots(hooks)
+    onUI {
+        def few = hooks.spots(); String line = clean(hooks.spotsLine.text)
+        assert few != null && !few.finder && few.count == 2 && !hooks.spotsFirstBox.selected : [few?.finder, few?.count]
+        assert line.contains('Its response finder found no response there (') && line.contains('): these are the places that rose most in frames ' + few.first + '-' + few.last + ', so many cells may have no spot. "Check doubtful outlines first" is off.') : line
+        assert hooks.openItems().collect { it.roi.getBounds() } == [outline(CELLS[0]), both, outline(CELLS[1]), outline(CELLS[2]), glass, outline(CELLS[3]), outline(CELLS[7]), outline(CELLS[11])]*.getBounds() : 'Unticked: the rows of the picture'
+    }
+    next = recording('ionomycin.tif', 40, 20, 2, 1, 2L)
+    findSpots(hooks)
+    onUI { assert hooks.spots().count == 11 && hooks.spotsFirstBox.selected }
+
+    // a later start of the plugin on this recording has no spots: Measure and save removes the earlier list, and says so
+    onUI { hooks.changeRecording(0) }
+    def later = start(imp).hooks
+    onUI {
+        later.proposals.addAll(CELLS.take(4).collect { suggestion(outline(it), 1) }); later.refresh(true)
+        assert later.acceptAll() == 4 && later.spots() == null && later.spotsSeen() == null
+    }
+    measure(later)
+    assert !file(later, '_ionomycin_spots.csv').exists() : 'The list of an earlier measurement no longer belongs to the tables'
+    assert table(later, '_roi_registry.csv')[0].last() == 'Shape_changed' : 'No Ionomycin_spots column without spots'
+    before.each { String ending, byte[] bytes -> assert Arrays.equals(file(later, ending).bytes, bytes) : ending + ' changed' }
+    List lines = file(later, '_what_was_done.txt').text.readLines().findAll { it.startsWith('Ionomycin') }
+    assert lines == ['Ionomycin spots: none in this measurement, so drug_ionomycin_spots.csv of the earlier measurement was removed, and drug_roi_registry.csv has no Ionomycin_spots column. Press "Spots from the ionomycin recording…" again before measuring to keep them.'] : lines
+    onUI { assert clean(later.result.text).contains('The ionomycin spots of the earlier measurement were removed: this measurement has none.') : clean(later.result.text) }
+    println 'PASS: spots from the frames that rose most say so and leave doubtful-first off; the recording itself is refused; a later measurement without spots removes the earlier list and says so'
+    onUI { later.changeRecording(0) }
+
+    // ---- choosing blind: asked first; the spots end blind choosing, in this sitting and in the next one ----
+    File blindFile = new File(work, 'dish 2/blind.tif'); blindFile.parentFile.mkdirs()
+    IJ.saveAsTiff(recording('blind.tif', 30, 0, 0, 0, 5L), blindFile.path)
+    ImagePlus blindImp = IJ.openImage(blindFile.path); blindImp.show()
+    def third = start(blindImp, true); def blind = third.hooks
+    def BlindSpots = third.loader.loadClass('CalciumSpots')
+    BlindSpots.chooseFile = { String folder -> '/data/dish 2/ionomycin.tif' }
+    BlindSpots.open = { String path -> recording('ionomycin.tif', 40, 20, 2, 1, 6L) }
+    onUI {
+        assert blind.steps.blind && !blind.responseSeen()
+        blind.proposals.addAll(CELLS.take(4).collect { suggestion(outline(it), 1) + [blind: true] }); blind.refresh(true)
+        assert blind.acceptAll() == 4
+    }
+    asked.clear(); answer = { String title, String text -> 'Cancel' }
+    onUI { blind.spotsBtn.doClick() }
+    onUI { assert asked.size() == 1 && asked[0].title == 'Spots from the ionomycin recording' && asked[0].text.startsWith('You are choosing cells blind. Whether a cell rose in the ionomycin recording can go with its response to the test drug') && asked[0].text.contains('Showing the spots therefore ends blind choosing') : asked
+        assert blind.spots() == null && blind.spotsSeen() == null : 'Cancelled: nothing is shown and blind choosing goes on' }
+    answer = { String title, String text -> 'Show the spots' }
+    findSpots(blind)
+    onUI {
+        assert blind.spots() != null && blind.spotsEndedBlind() && !blind.responseSeen() && blind.steps.blind : 'The spots end blind choosing; the picture stays blind and the response is not shown'
+        assert clean(blind.spotsLine.text).contains('Whether a cell rose there can go with its response to the test drug, so showing them ended blind choosing.')
+        assert blind.basisFor(blind.cellRois()) == blind.steps.blindBasis() : 'The cells held then are still chosen blind'
+        blind.steps.colourPic.setRoi(outline(CELLS[5], 14)); blind.addBtn.doClick()            // a cell drawn after the spots were shown
+        assert blind.basisFor(blind.cellRois()) == 'Picture of frames 1-10 (before the response), not blind: the ionomycin spots had been shown before these outlines were final' : blind.basisFor(blind.cellRois())
+        blind.writeProgress()
+    }
+    measure(blind)
+    record = file(blind, '_what_was_done.txt').text
+    assert record.contains('Chosen blind or later: 4 of the 5 cells were chosen blind on frames 1-10 and are unchanged since; 1 were added or reshaped after the ionomycin spots, the response or all frames were shown') : record.readLines().findAll { it.contains('blind') }
+    assert record.readLines().any { it.startsWith('Ionomycin spots were shown while the cells were chosen: first at ') && it.contains('with 4 outlines held then. Showing them ended blind choosing') } : record.readLines().findAll { it.startsWith('Ionomycin') }
+    def Csv = third.loader.loadClass('CalciumCsv')          // its texts hold commas: read as CSV
+    List blindRegistry = Csv.read(file(blind, '_roi_registry.csv')); int basis = blindRegistry[0].indexOf('Selection_basis')
+    assert blindRegistry.drop(1).count { it[basis] == 'Before the response, blind (frames 1-10)' } == 4 && blindRegistry.drop(1).count { it[basis] == 'Added after the ionomycin spots, the response or all frames were shown (blind frames 1-10)' } == 1 : blindRegistry.collect { it[basis] }
+    List progress = Csv.read(blind.progressCsv)
+    assert progress[0].last() == 'Spots_shown' && progress.drop(1).every { it.last() == 'true' } : progress[0]
+    // the next sitting continues these cells: the spots were seen, so nothing added there is blind
+    onUI { blind.changeRecording(0) }
+    def next2 = start(blindImp, true).hooks
+    onUI {
+        next2.resumeBtn.doClick()
+        assert manager.getCount() == 5 && next2.spotsSeen() != null && next2.spotsEndedBlind() && clean(next2.editHint.text).contains('The ionomycin spots had been shown in that sitting') : clean(next2.editHint.text)
+        next2.steps.colourPic.setRoi(outline(CELLS[6], 14)); next2.addBtn.doClick()
+    }
+    measure(next2)
+    record = file(next2, '_what_was_done.txt').text
+    assert record.contains('Chosen blind or later: 4 of the 6 cells were chosen blind on frames 1-10 and are unchanged since; 2 were added or reshaped after the ionomycin spots, the response or all frames were shown') : record.readLines().findAll { it.contains('blind') }
+    assert record.readLines().any { it.startsWith('Ionomycin spots were shown while the cells were chosen: first in the sitting saved ') && !it.contains('outlines held then') && it.contains('. Showing them ended blind choosing') } : record.readLines().findAll { it.startsWith('Ionomycin') }
+    println 'PASS: while choosing blind the spots are asked for first; shown, they end blind choosing: cells added afterwards, in this sitting and the next, are recorded as chosen after them'
+    assert appeared.isEmpty() : 'A window appeared: ' + appeared
+    onUI { next2.changeRecording(0) }
+} catch (Throwable t) {
+    t.printStackTrace()
+    System.exit(1)
+}
+System.exit(0)

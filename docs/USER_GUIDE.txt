@@ -514,11 +514,88 @@ HOW TO USE IT
          earlier sitting's files as <recording>_cells_in_progress_earlier.zip and .csv. Cells chosen
          blind stay "chosen blind" in a second sitting only if it is blind on the same frames and the
          response was never shown; once it was, every cell added later counts as chosen after it.
+         The same holds for the ionomycin spots: once they were shown (the .csv then has a last
+         column Spots_shown), every cell added later counts as chosen after them.
      Each cell's background area appears in blue. Click a cell to see only its own background.
        - "Leave out cells within 40 px of the edge" is ticked at the start. While it is
          ticked, suggestions at the edge are not shown, a drawn outline at the edge is not added,
          and edge outlines already in the ROI Manager are drawn dashed and not measured. Untick it
          to treat edge cells like all others. See "Cells at the edge of the picture" below.
+       - Spots from the ionomycin recording. When the same field was also recorded with
+         ionomycin (or KCl), press "Spots from the ionomycin recording…" and choose that
+         recording; the file chooser starts in the folder of this recording. The plugin opens it
+         without showing it and marks where it rose: about one small pink dot per living cell,
+         under the Show switch "ionomycin spots" (on as soon as there are spots). The status line
+         then says how many outlines (your cells and the suggestions shown) hold no spot, how
+         many hold two or more, and how many spots lie in no outline; two spots joined as one
+         cell count once. Suggestions hidden by their Show switch are left out of these counts,
+         as Check one by one leaves them out. A ring marks each spot in no outline, and a thin
+         line joins two spots that count as one cell. Moving the mouse over an outline also says
+         how many spots it holds.
+           While you choose cells blind, the button asks first. Whether a cell rose in the
+           ionomycin recording can go with its response to the test drug (see Limits below), so
+           showing the spots ends blind choosing, as showing the response does: the cells you
+           have then stay "chosen blind" as long as you do not change them, and cells added or
+           reshaped afterwards are recorded as chosen after the spots, in this sitting and in a
+           later sitting that continues it. The picture stays on the frames before the response,
+           and no trace is shown. ..._what_was_done.txt says when the spots were first shown.
+           Check one by one: with "Check doubtful outlines first" ticked, the outlines with no
+           spot or with two or more come first, and each outline's count is shown. It is ticked
+           when the spots are found, unless they come from the frames that rose most (see Frames
+           below) or the spots, joined ones counted once, are fewer than half the outlines: then
+           most outlines would come first. An outline with no spot may be no cell, or a cell that
+           did not rise in that recording; two spots may be two cells in one outline, or one long
+           cell.
+           "Next spot in no outline" zooms to each spot that no outline holds, the strongest
+           first, one press each, so that you can draw the cell there (Oval or Freehand, then t).
+           The first press says how many spots lie in no outline and how many outlines there are.
+           On a dim recording many spots in no outline are not cells: stop when they no longer
+           look like cells. Drawing a cell does not start the count again. After the last one the
+           picture shows what it showed before.
+         How it works. Same field: the first 10 frames of both recordings are compared at every
+         shift up to 48 px. On the recordings of 14 Dec and 18 Nov 2026 the same field matched at
+         0.57 to 0.89 and different fields at most 0.15; below 0.35 no spot is made. A shift of up
+         to 10 px is taken off the spots and stated; a larger one is refused. Frames: the
+         plugin's own response finder on that recording gives the peak frames; when it finds no
+         response after frame 10, the 20 frames after frame 10 in which the brightest 1 % of its
+         24-pixel squares rise most are used, and the window says so: the spots then mark only
+         the cells that rose there. The rise picture is those frames minus frames 1-10. The score
+         is the rise picture minus its surroundings. A spot is the highest score within 25 x 25
+         px, kept when it and its rise above what the background did are both more than 10 times
+         the noise of frames 1-10, so that dim and bright recordings are treated alike. Two spots
+         count as one cell when the score dips by less than 20 % on the line between them and
+         they lie at most 60 px apart.
+         No spot is made, and the window says why, when the recording shows another field, sits
+         more than 10 px away, has a different size, more than one channel or fewer than 20
+         frames, moved during frames 1-10 or while it rose, or drifted: during the frames of the
+         rise its field sits 2.5 px or more from where it sat in frames 1-10 (in the 8 pairs of
+         14 Dec and 18 Nov 2026 that gave spots it sat 0.3 to 1.4 px away). It is also refused
+         when no place rose by more than 10 times the noise, and when it is this recording
+         itself or a copy of it (the same first 10 frames at no shift, or a match of 0.99 or more
+         with the same number of frames): its spots would show the response to the test drug.
+         Spots found before stay then. The recording is opened whole beside this one: 300 frames
+         of 1388 x 1040 pixels need about 830 MB of Fiji's memory (Edit > Options > Memory &
+         Threads), and the window says so when Fiji has too little.
+         The spots only help: no outline is added, removed or joined because of them, and nothing
+         is measured from them. Measure and save writes them only when they are on the picture.
+         Measured again without them (after a new start of the plugin, for example), the earlier
+         ..._ionomycin_spots.csv is removed, and the window and ..._what_was_done.txt say so.
+         Limits: they come from another recording than the test drug, but whether a cell rose
+         there can go with its response to the test drug, in either direction. In 14 Dec 2026
+         FSK + NGF Control 2, 8 of the 15 capsaicin responders held a spot and 20 of the 199 other
+         cells; in Pro 2, 10 of the 19 cells that responded within 60 s and 196 of the 256 others
+         (responders and cells of the plugin's first pass on those recordings). A cell gets no
+         spot when it did not rise in that recording (dead, not loaded with dye, or already
+         high, for example from the test drug) or rose at other frames than most cells (a second
+         peak); one long cell can show two spots; a spot on very bright debris or precipitate is
+         not a cell. Measured on 14 Dec 2026 FSK + NGF Pro 2: 330 of the 406 outlines reviewers
+         called a cell (81 %) hold a spot, and 1 of the 14 called debris. On two dim recordings
+         (18 Nov 2026, ATP; spots found in the same recording as a test, which the plugin itself
+         refuses, and compared with the cells reviewed on it), 49 of 73 and 61 of 101 cells with
+         a clear rise held a spot; those without one had risen less (median 1.3 and 1.7 gray
+         levels, against 3.1 and 2.7), and 130 of 193 and 74 of 144 spots (joined spots counted
+         once) lay on no reviewed cell. In 6 of the 8 dishes of 14 Dec 2026 the ionomycin
+         recording rose only in some cells: there the spots mark fewer cells.
   5. Press "Continue to measure" (or click the Step 3 title), then "Measure and save". The window
      then shows how many cells were measured and the legacy 5-SD screening-rise count.
      That old screening count is not the protocol-defined responder percentage in Step 4.
@@ -543,7 +620,16 @@ In the results folder, in a subfolder named after the recording:
                                                   in the ROI Manager), Suggestion_grade,
                                                   Checked_by_person (true/false), Checked_how (clicked,
                                                   drawn, kept one by one, redrawn or reshaped, joined)
-                                                  and Shape_changed (redrawn or joined).
+                                                  and Shape_changed (redrawn or joined); when there
+                                                  were ionomycin spots, last Ionomycin_spots: the
+                                                  spots in each cell (two spots joined as one cell
+                                                  count once).
+  ..._ionomycin_spots.csv                         only when there were ionomycin spots: one row per
+                                                  spot (Spot, x, y in the pixels of this recording,
+                                                  score in gray levels, joined_with: the other spots
+                                                  counted as the same cell). Where they came from is
+                                                  in ..._what_was_done.txt. Measured again without
+                                                  spots, the earlier file is removed (and said so).
   ..._outlines_looked_at_not_cells.csv / .zip     the outlines a person looked at and said are not
                                                   cells: what each was, its grade and whether the
                                                   response had been shown. Only when there are any.
@@ -685,7 +771,8 @@ All of it uses Fiji's ordinary commands; the same steps can be done by hand from
                        press Add cells that respond… (the same as switching Picture to Response
                        (magenta)); the plugin then looks for the cells that are only visible when
                        they respond, by itself. Every cell is recorded as chosen blind, or as added (or reshaped)
-                       after the response was shown (..._cells_chosen_blind_or_after_response.csv). When
+                       after the response was shown, or after the ionomycin spots were shown when they
+                       ended blind choosing (..._cells_chosen_blind_or_after_response.csv). When
                        Step 4 finishes it gives % responding for all cells first, then for each group. Only
                        the blind group is free of selection on the response: the response picture can add
                        dim cells that respond, never dim cells that do not. A further line gives the % among
