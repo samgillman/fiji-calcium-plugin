@@ -133,6 +133,8 @@ def main():
         subprocess.run([java, "-Dapple.awt.UIElement=true", "-Dfile.encoding=UTF-8", "-cp", os.pathsep.join(str(jar) for jar in jars), "groovy.ui.GroovyMain", "tests/test_check_one_by_one.groovy"], cwd=ROOT, env=env, check=True, timeout=300)
         # Suggestions flagged as thin strips and Step 2's gray picture: the whole plugin on a synthetic recording, never shown.
         subprocess.run([java, "-Dapple.awt.UIElement=true", "-Dfile.encoding=UTF-8", "-cp", os.pathsep.join(str(jar) for jar in jars), "groovy.ui.GroovyMain", "tests/test_suggestion_views.groovy"], cwd=ROOT, env=env, check=True, timeout=300)
+        # Joining the pieces of a cell and loading outlines from a file: each a person's change, one Undo step; never shown.
+        subprocess.run([java, "-Dapple.awt.UIElement=true", "-Dfile.encoding=UTF-8", "-cp", os.pathsep.join(str(jar) for jar in jars), "groovy.ui.GroovyMain", "tests/test_join_and_load.groovy"], cwd=ROOT, env=env, check=True, timeout=300)
         # The Step 4 window's flags and review marks: built, laid out and painted, never shown.
         subprocess.run([java, "-Dapple.awt.UIElement=true", "-Dfile.encoding=UTF-8", "-cp", os.pathsep.join(str(jar) for jar in jars), "groovy.ui.GroovyMain", "tests/test_analysis_review_gui.groovy"], cwd=ROOT, env=env, check=True, timeout=120)
 

@@ -7056,10 +7056,13 @@ class CalciumOutlines {
     /** The recordings a set of outlines came from: their names, with '' for outlines from before. Reads the notes only. */
     static Set<String> origins(Object list,Collection<Roi> outlines,String recording){Map made=notes(list,MADE);outlines.collect{Roi outline->origin(made[idOf(outline)],recording)} as LinkedHashSet}
     static String count(int n){n+(n==1?' outline':' outlines')}
-    /** "The ROI Manager holds 115 outlines from another recording: P3 Run1." */
+    /** Where an outline loaded from a file in Step 2 came from: FILE and the file's name ("the file cells.zip"). */
+    static final String FILE='the file '
+    /** "The ROI Manager holds 115 outlines from another recording: P3 Run1." Outlines loaded from a file are said to be so. */
     static String held(Set<String> from,int n) {
         from==([''] as Set)?'The ROI Manager already holds '+count(n)+', and the plugin cannot tell which recording '+(n==1?'it is':'they are')+' from.':
-            from.size()==1?'The ROI Manager holds '+count(n)+' from another recording: '+from.first()+'.':from.contains('')?'The ROI Manager holds '+count(n)+' '+CalciumOutlines.from(from)+'.':'The ROI Manager holds '+count(n)+' from other recordings.'
+            from.size()==1&&from.first().startsWith(FILE)?'The ROI Manager holds '+count(n)+' loaded from '+from.first()+'.':
+            from.size()==1?'The ROI Manager holds '+count(n)+' from another recording: '+from.first()+'.':'The ROI Manager holds '+count(n)+' '+CalciumOutlines.from(from)+'.'
     }
     /** The question about outlines that are not this recording's: asked of them; of the others, own were added by the plugin on
      *  this recording, and all of them stay. */
@@ -7067,17 +7070,26 @@ class CalciumOutlines {
         String rest=others<=0?'':others==1?(own==1?' The other outline was made on this recording and stays.':' The other outline stays.'):' The other '+count(others)+(own==others?' were made on this recording and stay.':' stay.')
         held(from,asked)+rest+' '+KEEP_ONLY_IF
     }
-    /** Where outlines came from, for the record: "from P3 Run1", "from an unknown recording", "from other recordings", and with
-     *  outlines from before among them "from P3 Run1 or from before" or "from other recordings or from before". */
+    /** Where outlines came from, for the record: "from P3 Run1", "from the file cells.zip", "from an unknown recording", "from other
+     *  recordings" ("from several files", "from other recordings and files"), and with outlines from before among them "from P3
+     *  Run1 or from before" or "from other recordings or from before". */
     static String from(Collection<String> names) {
         Set distinct=names as LinkedHashSet
         if(distinct==([''] as Set))return 'from an unknown recording'
         if(distinct.size()==1)return 'from '+distinct.first()
         Set named=distinct-['']
-        (named.size()==1?'from '+named.first():'from other recordings')+(distinct.contains('')?' or from before':'')
+        int files=named.count{String name->name.startsWith(FILE)} as int
+        (named.size()==1?'from '+named.first():files==0?'from other recordings':files==named.size()?'from several files':'from other recordings and files')+(distinct.contains('')?' or from before':'')
     }
     /** How one carried-over cell is named in the registry and in the list of how cells were chosen. */
     static String carriedText(String origin){origin==HERE?'Drawn on this recording before the plugin started':'Carried over '+from([origin?:''])}
+    /** The origin that carriedText was given, read back from its words; null for any other text (a cell chosen on its recording). */
+    static String carriedBack(String text){
+        if(!text)return null
+        if(text==carriedText(HERE))return HERE
+        if(text==carriedText(''))return ''
+        text.startsWith('Carried over from ')?text.substring('Carried over from '.length()):null
+    }
     /** One question with buttons; the position of the button pressed, or -1 when the dialog was closed. A test puts its
      *  own answer in place of this method, so no dialog opens. */
     static int ask(java.awt.Component parent,String title,String text,List<String> options) {
@@ -7112,13 +7124,24 @@ class CalciumCellEdits {
     List fingerprint(List state) {
         state.collect { [it.name, Base64.getEncoder().encodeToString(RoiEncoder.saveAsByteArray(it.roi))] }
     }
+    /** The notes of where each outline came from (CalciumOutlines MADE and KEPT, by ID), as they are now. They are kept outside the
+     *  outlines, so a step remembers the notes it changed (a load notes its cells as carried over from the file), and Undo puts
+     *  them back: an outline that Undo brings back is again what it was. */
+    Map<String, String> whereFrom() {
+        Map<String, String> now = new HashMap<String, String>()
+        CalciumOutlines.notes(manager, CalciumOutlines.MADE).each { k, v -> now.put('m' + k, '' + v) }
+        CalciumOutlines.notes(manager, CalciumOutlines.KEPT).each { k, v -> now.put('k' + k, '' + v) }
+        now
+    }
     void change(String label, Closure action) {
-        def before = snapshot(); def printBefore = fingerprint(before); def extraBefore = saveExtra?.call()
+        def before = snapshot(); def printBefore = fingerprint(before); def extraBefore = saveExtra?.call(); Map notesBefore = whereFrom()
         if (!history.isEmpty() && printBefore != history.last().after) history.clear()
         action.call()
         def after = fingerprint(snapshot()); boolean outlines = printBefore != after
         if (outlines || (saveExtra != null && extraBefore != saveExtra.call())) {
-            history << [before: before, after: after, label: label, outlines: outlines, extra: extraBefore]
+            Map notesAfter = whereFrom(), notesBack = [:]
+            (notesBefore.keySet() + notesAfter.keySet()).each { k -> if (notesBefore[k] != notesAfter[k]) notesBack[k] = notesBefore[k] }
+            history << [before: before, after: after, label: label, outlines: outlines, extra: extraBefore, notes: notesBack]
             if (history.size() > 20) history.remove(0)
         }
     }
@@ -7163,6 +7186,10 @@ class CalciumCellEdits {
             }
         }
         if (restoreExtra != null && entry.extra != null) restoreExtra.call(entry.extra)
+        (entry.notes as Map)?.each { String k, v ->
+            Map held = CalciumOutlines.notes(manager, k.startsWith('m') ? CalciumOutlines.MADE : CalciumOutlines.KEPT); String id = k.substring(1)
+            if (v == null) held.remove(id) else held.put(id, v)
+        }
         manager.deselect(); picture.deleteRoi()
         'Undid: ' + entry.label + '.'
     }
@@ -7186,6 +7213,239 @@ class CalciumCellAppearance {
                 java.awt.BasicStroke.JOIN_ROUND, 10f, [6f, 5f] as float[], 0f) : new java.awt.BasicStroke(width))
             overlay.add(outline)
         }
+    }
+}
+
+/** Joining outlines, and reading outlines from a file. Cellpose cuts some cells into two to four pieces; Join makes the pieces one
+ *  outline. The joined outline is the union of the pieces with the gaps between them closed and its holes filled. A pixel outside
+ *  every piece is in a gap when it lies on a straight line (across, down or diagonal) between pixels of two different pieces that
+ *  are at most GAP pixels apart; a hole is what the background around the pieces does not reach. Pixels that still are in more
+ *  than one part side by side are linked: where two touch only at a corner, the upper of the two pixels beside both is added (a
+ *  Cellpose outline can have a pixel that touches the rest only at a corner, and a diagonal gap closed is a chain of corners); and
+ *  where the nearest pixels of two parts have at most GAP pixels between them, the pixels of the line between those two are added.
+ *  Parts further apart are refused, with how many pixels lie between them. Nothing here changes a list of outlines or a cell. */
+@CompileStatic
+class CalciumJoin {
+    static final int GAP = 2
+    /** The pixels of an outline: its box on the picture (x, y, w, h), which of the box's pixels are inside it, and how many. */
+    static final class Pixels { int x, y, w, h, area; boolean[] inside }
+    static Pixels pixels(Roi roi) {
+        Rectangle b = roi.getBounds(); Pixels p = new Pixels(); p.x = b.@x; p.y = b.@y; p.w = Math.max(0, b.@width); p.h = Math.max(0, b.@height)
+        p.inside = new boolean[p.w * p.h]
+        ij.process.ImageProcessor mask = roi.getMask()
+        for (int y = 0; y < p.h; y++) for (int x = 0; x < p.w; x++) {
+            boolean in = mask == null || (x < mask.getWidth() && y < mask.getHeight() && mask.get(x, y) != 0)
+            if (in) { p.inside[y * p.w + x] = true; p.area++ }
+        }
+        p
+    }
+    /** How many pixels two outlines share. */
+    static int shared(Pixels a, Pixels b) {
+        int x0 = Math.max(a.x, b.x), y0 = Math.max(a.y, b.y), x1 = Math.min(a.x + a.w, b.x + b.w), y1 = Math.min(a.y + a.h, b.y + b.h)
+        int n = 0
+        for (int y = y0; y < y1; y++) for (int x = x0; x < x1; x++)
+            if (a.inside[(y - a.y) * a.w + (x - a.x)] && b.inside[(y - b.y) * b.w + (x - b.x)]) n++
+        n
+    }
+    /** True when two outlines share more than half of the smaller one's pixels. */
+    static boolean overlapsMostly(Pixels a, Pixels b) { a.area > 0 && b.area > 0 && 2 * shared(a, b) > Math.min(a.area, b.area) }
+    /** One outline made of the pieces, on a picture of width x height: [roi: the outline, area: its pixels, closed: the pixels
+     *  filled between the pieces, in holes and at corners], or [problem: what keeps the pieces from being joined, in words]. */
+    static Map join(List<Roi> pieces, int width, int height) {
+        if (pieces == null || pieces.size() < 2) return [problem: 'It takes two or more outlines to join.']
+        List<Pixels> all = []
+        int x0 = Integer.MAX_VALUE, y0 = Integer.MAX_VALUE, x1 = Integer.MIN_VALUE, y1 = Integer.MIN_VALUE
+        for (Roi r : pieces) {
+            if (r == null || !r.isArea()) return [problem: 'One of them is not an outline of an area.']
+            Pixels p = pixels(r); all << p
+            x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y); x1 = Math.max(x1, p.x + p.w); y1 = Math.max(y1, p.y + p.h)
+        }
+        int grow = GAP + 1   // room for the gaps closed and for the background around the outline
+        x0 = Math.max(0, x0 - grow); y0 = Math.max(0, y0 - grow); x1 = Math.min(width, x1 + grow); y1 = Math.min(height, y1 + grow)
+        if (x1 <= x0 || y1 <= y0) return [problem: 'They lie outside the picture.']
+        int bw = x1 - x0, bh = y1 - y0, n = bw * bh
+        int[] piece = new int[n]   // which piece a pixel is in (1, 2, ...; where pieces overlap, the first), 0 outside them
+        for (int k = 0; k < all.size(); k++) {
+            Pixels p = all[k]; int count = 0
+            for (int y = 0; y < p.h; y++) for (int x = 0; x < p.w; x++) {
+                int bx = p.x + x - x0, by = p.y + y - y0
+                if (p.inside[y * p.w + x] && bx >= 0 && by >= 0 && bx < bw && by < bh) { if (piece[by * bw + bx] == 0) piece[by * bw + bx] = k + 1; count++ }
+            }
+            if (count == 0) return [problem: 'One of them has no pixel inside the picture.']
+        }
+        boolean[] union = new boolean[n], joined = new boolean[n]
+        for (int i = 0; i < n; i++) union[i] = piece[i] != 0
+        // a gap pixel: pixels of two different pieces on either side of it, along one of four directions, at most GAP pixels apart
+        int[][] ways = [[1, 0], [0, 1], [1, 1], [1, -1]] as int[][]
+        for (int y = 0; y < bh; y++) for (int x = 0; x < bw; x++) {
+            int i = y * bw + x
+            if (union[i]) { joined[i] = true; continue }
+            boolean gap = false
+            for (int[] d : ways) {
+                for (int back = 1; back <= GAP && !gap; back++) for (int ahead = 1; back + ahead <= GAP + 1 && !gap; ahead++) {
+                    int a = at(piece, bw, bh, x - back * d[0], y - back * d[1]), b = at(piece, bw, bh, x + ahead * d[0], y + ahead * d[1])
+                    gap = a != 0 && b != 0 && a != b
+                }
+                if (gap) break
+            }
+            joined[i] = gap
+        }
+        fillHoles(joined, bw, bh)
+        // one outline: every pixel is reached from every other, stepping to the 4 neighbours. Parts that touch only at a corner are
+        // linked first; then the nearest two parts within reach get the line between them; and again, until one part is left or
+        // no two parts are within reach. (One part with its holes filled has no pixels that touch only at a corner: a corner and
+        // the way round from one of its pixels to the other would close a hole.)
+        int[] part = new int[n]; int parts = label(joined, bw, bh, part)
+        while (parts > 1) {
+            if (corners(joined, bw, bh) == 0) {
+                int[] near = nearest(piece, part, bw, bh)
+                if (near == null) break
+                line(joined, bw, near[0], near[1])
+            }
+            fillHoles(joined, bw, bh); parts = label(joined, bw, bh, part)
+        }
+        if (parts > 1) return [problem: apart(all, piece, part, bw, bh, x0, y0)]
+        int area = 0, closed = 0, first = -1
+        for (int i = 0; i < n; i++) if (joined[i]) { if (!union[i]) closed++; area++; if (first < 0) first = i }
+        ij.process.ByteProcessor drawn = new ij.process.ByteProcessor(bw, bh)
+        for (int i = 0; i < n; i++) if (joined[i]) drawn.set(i % bw, Math.floorDiv(i, bw), 255)
+        ij.gui.Wand wand = new ij.gui.Wand(drawn)
+        wand.autoOutline(first % bw, Math.floorDiv(first, bw), 255d, 255d, ij.gui.Wand.FOUR_CONNECTED)
+        int[] xs = new int[wand.npoints], ys = new int[wand.npoints]
+        for (int k = 0; k < wand.npoints; k++) { xs[k] = wand.xpoints[k] + x0; ys[k] = wand.ypoints[k] + y0 }
+        Roi outline = new ij.gui.PolygonRoi(xs, ys, wand.npoints, Roi.TRACED_ROI)
+        // the outline holds exactly the joined pixels
+        Pixels check = pixels(outline); int same = 0
+        for (int y = 0; y < check.h; y++) for (int x = 0; x < check.w; x++) {
+            int bx = check.x + x - x0, by = check.y + y - y0
+            if (check.inside[y * check.w + x] && bx >= 0 && by >= 0 && bx < bw && by < bh && joined[by * bw + bx]) same++
+        }
+        if (same != area || check.area != area) return [problem: 'The joined outline could not be traced.']
+        [roi: outline, area: area, closed: closed]
+    }
+    /** The piece at a pixel of the box, 0 outside every piece or outside the box. */
+    static int at(int[] piece, int w, int h, int x, int y) { x < 0 || y < 0 || x >= w || y >= h ? 0 : piece[y * w + x] }
+    /** Holes are filled: every pixel that the background around the box's edge does not reach, stepping to the 4 neighbours. */
+    static void fillHoles(boolean[] on, int w, int h) {
+        int n = w * h; boolean[] outside = new boolean[n]; int[] queue = new int[n]; int head = 0, tail = 0
+        for (int x = 0; x < w; x++) for (int y : [0, h - 1]) { int i = y * w + x; if (!on[i] && !outside[i]) { outside[i] = true; queue[tail++] = i } }
+        for (int y = 0; y < h; y++) for (int x : [0, w - 1]) { int i = y * w + x; if (!on[i] && !outside[i]) { outside[i] = true; queue[tail++] = i } }
+        while (head < tail) {
+            int i = queue[head++], x = i % w, y = Math.floorDiv(i, w)
+            if (x > 0 && !on[i - 1] && !outside[i - 1]) { outside[i - 1] = true; queue[tail++] = i - 1 }
+            if (x < w - 1 && !on[i + 1] && !outside[i + 1]) { outside[i + 1] = true; queue[tail++] = i + 1 }
+            if (y > 0 && !on[i - w] && !outside[i - w]) { outside[i - w] = true; queue[tail++] = i - w }
+            if (y < h - 1 && !on[i + w] && !outside[i + w]) { outside[i + w] = true; queue[tail++] = i + w }
+        }
+        for (int i = 0; i < n; i++) if (!outside[i]) on[i] = true
+    }
+    /** The parts of on, each the pixels that hang together side by side, numbered 1, 2, ... into part. Returns how many. */
+    static int label(boolean[] on, int w, int h, int[] part) {
+        int n = w * h, parts = 0; int[] queue = new int[n]
+        Arrays.fill(part, 0)
+        for (int s = 0; s < n; s++) {
+            if (!on[s] || part[s] != 0) continue
+            parts++; int head = 0, tail = 0; part[s] = parts; queue[tail++] = s
+            while (head < tail) {
+                int i = queue[head++], x = i % w, y = Math.floorDiv(i, w)
+                if (x > 0 && on[i - 1] && part[i - 1] == 0) { part[i - 1] = parts; queue[tail++] = i - 1 }
+                if (x < w - 1 && on[i + 1] && part[i + 1] == 0) { part[i + 1] = parts; queue[tail++] = i + 1 }
+                if (y > 0 && on[i - w] && part[i - w] == 0) { part[i - w] = parts; queue[tail++] = i - w }
+                if (y < h - 1 && on[i + w] && part[i + w] == 0) { part[i + w] = parts; queue[tail++] = i + w }
+            }
+        }
+        parts
+    }
+    /** Two pixels that touch only at a corner (both pixels beside them are outside) are linked: the upper of the two pixels beside
+     *  them is added. Again, in reading order, until no such corner is left. Returns how many pixels were added. */
+    static int corners(boolean[] on, int w, int h) {
+        int added = 0; boolean again = true
+        while (again) {
+            again = false
+            for (int y = 0; y < h - 1; y++) for (int x = 0; x < w - 1; x++) {
+                int a = y * w + x, b = a + 1, c = a + w, d = c + 1
+                if (on[a] && on[d] && !on[b] && !on[c]) { on[b] = true; added++; again = true }
+                else if (on[b] && on[c] && !on[a] && !on[d]) { on[a] = true; added++; again = true }
+            }
+        }
+        added
+    }
+    /** The nearest two pixels of the pieces that are in different parts and have at most GAP pixels between them (counted across,
+     *  down or diagonally, whichever is more): [one, other, steps from one to the other], the first such pair in reading order,
+     *  or null when there is none. */
+    static int[] nearest(int[] piece, int[] part, int w, int h) {
+        int reach = GAP + 1; int[] best = null
+        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+            int i = y * w + x; if (piece[i] == 0) continue
+            for (int dy = -reach; dy <= reach; dy++) for (int dx = -reach; dx <= reach; dx++) {
+                int u = x + dx, v = y + dy; if (u < 0 || v < 0 || u >= w || v >= h) continue
+                int j = v * w + u; if (piece[j] == 0 || part[j] == part[i]) continue
+                int d = Math.max(Math.abs(dx), Math.abs(dy))
+                if (best == null || d < best[2]) best = [i, j, d] as int[]
+            }
+        }
+        best
+    }
+    /** The pixels of the line from one pixel of the box to another, without the two, are added. */
+    static void line(boolean[] on, int w, int from, int to) {
+        int fx = from % w, fy = Math.floorDiv(from, w), tx = to % w, ty = Math.floorDiv(to, w)
+        int steps = Math.max(Math.abs(tx - fx), Math.abs(ty - fy))
+        for (int t = 1; t < steps; t++) {
+            int x = (int) Math.round(fx + t * (tx - fx) / (double) steps), y = (int) Math.round(fy + t * (ty - fy) / (double) steps)
+            on[y * w + x] = true
+        }
+    }
+    /** Why parts that are out of reach of each other cannot be one outline, in words: one of the outlines is itself in parts, or
+     *  how many pixels lie between the nearest two pixels of outlines in different parts. */
+    static String apart(List<Pixels> all, int[] piece, int[] part, int w, int h, int x0, int y0) {
+        for (Pixels p : all) {
+            int one = 0
+            for (int y = 0; y < p.h; y++) for (int x = 0; x < p.w; x++) {
+                int bx = p.x + x - x0, by = p.y + y - y0
+                if (!p.inside[y * p.w + x] || bx < 0 || by < 0 || bx >= w || by >= h) continue
+                int k = part[by * w + bx]
+                if (one == 0) one = k
+                else if (k != one) return 'One of these outlines is itself in parts more than ' + GAP + ' pixels apart.'
+            }
+        }
+        // the nearest two are pixels at the rim of the pieces (a pixel with pieces all round has a neighbour that is nearer)
+        List<int[]> rim = new ArrayList<int[]>()
+        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+            int i = y * w + x; if (piece[i] == 0) continue
+            boolean edge = false
+            for (int dy = -1; dy <= 1 && !edge; dy++) for (int dx = -1; dx <= 1 && !edge; dx++) edge = at(piece, w, h, x + dx, y + dy) == 0
+            if (edge) rim.add([x, y, part[i]] as int[])
+        }
+        int best = Integer.MAX_VALUE
+        for (int a = 0; a < rim.size(); a++) for (int b = a + 1; b < rim.size(); b++) {
+            int[] p = rim.get(a), q = rim.get(b)
+            if (p[2] != q[2]) best = Math.min(best, Math.max(Math.abs(p[0] - q[0]), Math.abs(p[1] - q[1])))
+        }
+        int between = best - 1
+        all.size() == 2 ? 'These outlines do not touch: ' + between + ' pixels lie between them where they come closest.' :
+            'These outlines do not all touch: ' + between + ' pixels lie between two of them where they come closest.'
+    }
+    /** The outlines of a file: a .zip of ImageJ outlines (a RoiSet) in its own order, or one .roi. One entry per outline:
+     *  [roi: the outline, or null when it cannot be read, name: its name in the file]. */
+    static List<Map> readOutlines(File file) {
+        List<Map> found = new ArrayList<Map>()
+        if (file.getName().toLowerCase(Locale.ROOT).endsWith('.zip')) {
+            java.util.zip.ZipInputStream zip = new java.util.zip.ZipInputStream(new FileInputStream(file))
+            try {
+                java.util.zip.ZipEntry entry
+                while ((entry = zip.getNextEntry()) != null) {
+                    if (entry.isDirectory() || !entry.getName().toLowerCase(Locale.ROOT).endsWith('.roi')) continue
+                    Roi roi = null
+                    try { roi = new ij.io.RoiDecoder(zip.readAllBytes(), entry.getName()).getRoi() } catch (Throwable ignored) { }
+                    found.add([roi: roi, name: entry.getName()] as Map)
+                }
+            } finally { zip.close() }
+        } else {
+            Roi roi = null
+            try { roi = new ij.io.RoiDecoder(java.nio.file.Files.readAllBytes(file.toPath()), file.getName()).getRoi() } catch (Throwable ignored) { }
+            found.add([roi: roi, name: file.getName()] as Map)
+        }
+        found
     }
 }
 
@@ -7763,6 +8023,10 @@ def ovalBtn = btn("Oval"), freeBtn = btn("Freehand"), addBtn = btn("Add outline 
 addBtn.setToolTipText("Draw around a cell on the picture, then add it here or press t")
 def removeBtn = btn("Remove selected"), undoBtn = btn("Undo"); undoBtn.setEnabled(false)
 removeBtn.setToolTipText("Click a white outline to select it, then remove it"); undoBtn.setToolTipText("Undo the last change to your cells")
+// Join: the pieces of one cell (Cellpose cuts some cells in two to four) become one outline. Load outlines: the outlines of a file.
+def joinBtn = btn("Join"), loadBtn = btn("Load outlines…")
+joinBtn.setToolTipText("<html>Makes the selected outlines one cell: for a cell cut into pieces.<br>Shift-click each piece on the picture (cells or suggestions), or select them in the ROI Manager.</html>")
+loadBtn.setToolTipText("<html>Adds the outlines of a file (a .zip of ImageJ outlines, or one .roi) as cells not yet checked.<br>An outline that mostly covers a cell you have is skipped. Undo takes the whole load back.</html>")
 def removeMode = box("Click cells to remove", false)
 def editHint = hint("")   // messages about removing and undoing appear here; the how-to is on the buttons' tooltips
 removeMode.setToolTipText("While this is on, clicking a cell on the picture removes it")
@@ -7793,12 +8057,13 @@ def continueBtn = btn("Continue to measure  ›")
 def checkBtn = btn("Check one by one"); checkBtn.setEnabled(false)
 checkBtn.setToolTipText("<html>Shows each outline that no person has decided on yet, one at a time and enlarged:<br>the cells accepted together and the suggestions still on the picture. One key for each decision.</html>")
 def keepBtn = btn("Keep  (K)"), notCellBtn = btn("Not a cell  (N)"), redrawBtn = btn("Redraw  (R)"), skipBtn = btn("Skip  (S)"), backBtn = btn("Back  (B)"), stopCheckBtn = btn("Stop checking  (Esc)")
+def joinKeyBtn = btn("Join  (J)"); joinKeyBtn.setToolTipText("This outline is a piece of a cell: then click the neighbouring outline that is part of the same cell, and the two become one. Key J")
 keepBtn.setToolTipText("This outline is a cell: it counts as checked. Key K"); notCellBtn.setToolTipText("This outline is not a cell: it is removed and remembered as looked at. Key N")
 redrawBtn.setToolTipText("Draw around the cell yourself; your outline takes this one's place. Key R"); skipBtn.setToolTipText("No decision now: this outline comes back at the end. Key S")
 backBtn.setToolTipText("Show the outline before this one again. Key B"); stopCheckBtn.setToolTipText("Leave the walk; what you decided stays. Key Esc. Hold H to hide every outline while you look.")
 def walkLine = note("&nbsp;"); walkLine.lines = 3
 def walkRows = new javax.swing.JPanel(); walkRows.setLayout(new javax.swing.BoxLayout(walkRows, javax.swing.BoxLayout.Y_AXIS)); walkRows.setOpaque(false); walkRows.setAlignmentX(0f)
-walkRows.add(row(keepBtn, notCellBtn, redrawBtn)); walkRows.add(row(skipBtn, backBtn, stopCheckBtn)); walkRows.add(walkLine); walkRows.setVisible(false)
+walkRows.add(row(keepBtn, notCellBtn, redrawBtn, joinKeyBtn)); walkRows.add(row(skipBtn, backBtn, stopCheckBtn)); walkRows.add(walkLine); walkRows.setVisible(false)
 Closure stopWalk = { -> }            // set below, once the walk exists: whatever leads away from choosing cells leaves the walk first
 // Cells chosen earlier on this recording, saved as the person worked: offered here, and loaded only when this is pressed.
 def resumeBtn = btn("Continue where you stopped"); def resumeNote = note("")
@@ -7820,14 +8085,14 @@ s2.body.add(resumeRows); s2.body.add(row(suggestBtn, acceptAllBtn)); s2.body.add
 s2.body.add(cpLabel); s2.body.add(setupRow)   // only when Cellpose is missing: it is what Suggest needs
 // Drawing by hand is used now and then: one line opens it, so the sequence above stays short.
 def moreRows = new javax.swing.JPanel(); moreRows.setLayout(new javax.swing.BoxLayout(moreRows, javax.swing.BoxLayout.Y_AXIS)); moreRows.setOpaque(false); moreRows.setAlignmentX(0f)
-moreRows.add(row(CalciumTheme.label("Draw:", CalciumTheme.MUTED), ovalBtn, freeBtn, addBtn))
-def moreBtn = btn("Draw by hand  ▸"); moreBtn.setToolTipText("Oval, Freehand and Add outline")
+moreRows.add(row(CalciumTheme.label("Draw:", CalciumTheme.MUTED), ovalBtn, freeBtn, addBtn)); moreRows.add(row(CalciumTheme.label("From a file:", CalciumTheme.MUTED), loadBtn))
+def moreBtn = btn("Draw or load  ▸"); moreBtn.setToolTipText("Oval, Freehand and Add outline; Load outlines from a file")
 moreRows.setVisible(false)
-moreBtn.addActionListener { moreRows.setVisible(!moreRows.isVisible()); moreBtn.setText("Draw by hand  " + (moreRows.isVisible() ? "▾" : "▸")); frame.revalidate(); frame.repaint() }
+moreBtn.addActionListener { moreRows.setVisible(!moreRows.isVisible()); moreBtn.setText("Draw or load  " + (moreRows.isVisible() ? "▾" : "▸")); frame.revalidate(); frame.repaint() }
 s2.body.add(javax.swing.Box.createVerticalStrut(4)); s2.body.add(status)
 // Your cells: what can be pressed on one line, how clicks and the edge are treated on the next (the counts above say how
-// many are left out at the edge). Drawing by hand opens under them.
-s2.body.add(row(removeBtn, undoBtn, moreBtn)); s2.body.add(row(removeMode, javax.swing.Box.createHorizontalStrut(8), edgeBox)); s2.body.add(editHint); s2.body.add(moreRows)
+// many are left out at the edge). Drawing by hand and loading from a file open under them.
+s2.body.add(row(removeBtn, joinBtn, undoBtn, moreBtn)); s2.body.add(row(removeMode, javax.swing.Box.createHorizontalStrut(8), edgeBox)); s2.body.add(editHint); s2.body.add(moreRows)
 // What is drawn on the picture: one switch per kind, each with a sample of how that kind is drawn. (Two ticks, "Show
 // suggestions" and "Show background", used to do the same job a second time.)
 def legend = new javax.swing.JPanel(new java.awt.GridLayout(0, 3, 10, 0)); legend.setAlignmentX(0f); legend.setOpaque(false)
@@ -7960,9 +8225,21 @@ Set notBlindKeys = [] as Set         // cells added outside blind choosing, kept
 def cellKey = { Roi r -> r.getBounds().toString() + '#' + r.getContainedPoints().length }
 Closure endBlindChoosing = null      // set below, once the outlines can be read
 Closure reveal = null                                             // set below, once the outlines can be read
+// ---- how each cell was chosen, and whether a person looked at it ----
+// Kept by outline ID beside the notes of where outlines came from (CalciumOutlines.chosen), never inside an outline: an
+// outline's bytes are what ROI_sha256, the measured key and Undo compare. A row counts only on the recording it was written on.
+// Undo takes the rows, and the refused outlines, back with the step that changed them.
+Map<String, Map> chosenHow = CalciumOutlines.chosen(rm)     // outline ID -> [how, grade, checked, checkedHow, shape, on] (and carried, see carriedIn)
+Map<String, Map> refused = CalciumOutlines.refused(rm)     // looked at and refused ('c:' / 's:' keys), or replaced by a redrawn outline ('r:' keys)
+def onThis = { on -> on != null && (on == ownMark || CalciumOutlines.same('' + on, ownMark)) }
 // Outlines kept for this recording were not chosen in the plugin on it: outline ID -> where they came from (the recording they
-// were made on, '' when not known, or CalciumOutlines.HERE when drawn on this recording before the plugin started).
-def carriedIn = { Roi[] all -> CalciumOutlines.carried(rm, all, ownMark) }
+// were made on, the file they were loaded from, '' when not known, or CalciumOutlines.HERE when drawn on this recording before
+// the plugin started). A cell joined from such a piece came from there too: its row says so (carried), and Undo takes that back
+// with the join.
+def carriedIn = { Roi[] all -> Map out = CalciumOutlines.carried(rm, all, ownMark)
+    all.each { Roi c -> String id = CalciumOutlines.idOf(c); Map known = chosenHow.get(id)
+        if (known != null && known.carried != null && onThis(known.on) && !out.containsKey(id)) out[id] = known.carried as String }
+    out }
 def basisFor = { Roi[] all ->
     Map carried = carriedIn(all)
     List away = carried.values().findAll { it != CalciumOutlines.HERE }; int here = carried.size() - away.size()
@@ -8017,13 +8294,6 @@ def splitCells = { ->
     def keptIdx = (0..<all.length).findAll { !(cut && steps.nearEdge(all[it])) }
     [all: all, keptIdx: keptIdx, cells: keptIdx.collect { all[it] } as Roi[], edge: (0..<all.length).findAll { !keptIdx.contains(it) }.collect { all[it] } as Roi[]]
 }
-// ---- how each cell was chosen, and whether a person looked at it ----
-// Kept by outline ID beside the notes of where outlines came from (CalciumOutlines.chosen), never inside an outline: an
-// outline's bytes are what ROI_sha256, the measured key and Undo compare. A row counts only on the recording it was written on.
-// Undo takes the rows, and the refused outlines, back with the step that changed them.
-Map<String, Map> chosenHow = CalciumOutlines.chosen(rm)     // outline ID -> [how, grade, checked, checkedHow, shape, on]
-Map<String, Map> refused = CalciumOutlines.refused(rm)     // looked at and refused ('c:' / 's:' keys), or replaced by a redrawn outline ('r:' keys)
-def onThis = { on -> on != null && (on == ownMark || CalciumOutlines.same('' + on, ownMark)) }
 cellEdits.saveExtra = { -> [chosen: chosenHow.collectEntries { k, v -> [k, new LinkedHashMap(v as Map)] }, refused: new LinkedHashMap(refused)] }
 cellEdits.restoreExtra = { Map saved -> chosenHow.clear(); (saved.chosen as Map).each { k, v -> chosenHow.put(k, new LinkedHashMap(v as Map)) }; refused.clear(); refused.putAll(saved.refused as Map) }
 def noteChoice = { String id, Map known -> chosenHow.put(id, [how: '', grade: '', checked: false, checkedHow: '', shape: ''] + known + [on: ownMark]) }
@@ -8043,6 +8313,7 @@ def stateOf = { Roi cell, Map carried ->
 /** The outlines a person looked at and refused on this recording; with replacedToo also the outlines a redrawn one took the place of. */
 def refusedHere = { boolean replacedToo = false -> refused.findAll { k, v -> onThis(v.on) && (replacedToo || !v.replaced) } }
 Map walk = null            // Check one by one: null while it is not running
+List joinPicks = []        // suggestions shift-clicked for Join (the cells for it are the ones selected in the ROI Manager)
 // A suggestion is on offer while no cell covers it, and while no person has refused it or drawn their own outline in its place:
 // a refused outline stays refused when cells are suggested again (the same test of centres as for the cells).
 def unusedProposals = { Roi[] cells ->
@@ -8085,7 +8356,7 @@ def refresh = { boolean force ->
     try {
         recordingReady()   // the Recording card says when the recording has been closed in Fiji, and when it is back
         def sp = splitCells(); Roi[] all = (Roi[]) sp.all; Roi[] cells = (Roi[]) sp.cells; Roi[] edgeCells = (Roi[]) sp.edge
-        def key = all.collect { it.getBounds().toString() + it.getContainedPoints().length }.join("|") + "#" + Arrays.toString(rm.getSelectedIndexes()) + "#" + hiddenKinds.sort(false).join(",") + "#" + proposals.size() + "#" + edgeBox.isSelected() + '#'+selectionBasis + '#' + responseSeen + (analysisMeasurement!=null ? '#'+measuredKey(all) : '')
+        def key = all.collect { it.getBounds().toString() + it.getContainedPoints().length }.join("|") + "#" + Arrays.toString(rm.getSelectedIndexes()) + "#" + hiddenKinds.sort(false).join(",") + "#" + proposals.size() + "#" + edgeBox.isSelected() + '#'+selectionBasis + '#' + responseSeen + (analysisMeasurement!=null ? '#'+measuredKey(all) : '') + (joinPicks.isEmpty() ? '' : '#join:' + joinPicks.collect { System.identityHashCode(it) }.join(','))
         if (!force && key == lastKey) return
         lastKey = key
         try { progressSoon() } catch (Throwable ignored) { }   // what was chosen is kept on disk as the person works
@@ -8123,6 +8394,7 @@ def refresh = { boolean force ->
             else if (p.grade == 1) { r.setStrokeColor(CYAN); r.setStrokeWidth(1) }
             else if (p.grade == 2) { r.setStrokeColor(GREY); r.setStroke(DASH) }
             else { r.setStrokeColor(RED); r.setStrokeWidth(2) }
+            if (joinPicks.any { it.is(p) }) r.setStroke(new java.awt.BasicStroke(4f))   // shift-clicked for Join: thick and solid, in its own colour
             ov.add(r)
         }
         def selectedAreas = []; int areaIndex = 0
@@ -8175,7 +8447,7 @@ def refresh = { boolean force ->
             CalciumTheme.primary(suggestBtn, blue == 'suggest'); CalciumTheme.primary(acceptAllBtn, blue == 'accept'); CalciumTheme.primary(continueBtn, blue == 'continue'); CalciumTheme.primary(addRespondersBtn, blue == 'responders'); CalciumTheme.primary(checkBtn, blue == 'check')
         } catch (Throwable ignored) { }
         if (detecting) sayNext("wait while the cell outlines are made (see the bar below).")
-        else if (walking) sayNext("decide on the orange outline: <b>K</b> keep, <b>N</b> not a cell, <b>R</b> redraw. <b>Esc</b> stops; what you decided stays.")
+        else if (walking) sayNext("decide on the orange outline: <b>K</b> keep, <b>N</b> not a cell, <b>R</b> redraw, <b>J</b> join with a neighbour. <b>Esc</b> stops; what you decided stays.")
         else if (checkNext) sayNext("press <b>Check one by one (" + openOutlines + ")</b>: " + openCells + (openCells == 1 ? " cell has" : " cells have") + " not been looked at one by one." + (nUnsure > 0 ? " Or <b>" + ACCEPT_UNSURE + " (" + nUnsure + ")</b> first." : "") + " <b>Continue to measure</b> stays open: the tables then say first pass.")
         else if (measuredNow && respondersNext) sayNext("these " + cells.length + " cells are measured. <b>Add cells that respond…</b> (no outline yet) and measure again, or go on to <b>Analyze responses</b>.")
         else if (measuredNow) sayNext("these " + cells.length + " cells are measured. Go on to <b>Analyze responses</b>, or change the cells here and measure again.")
@@ -8283,6 +8555,9 @@ def addCell = { Roi r0 ->
     if (rm.getCount() > before) { CalciumOutlines.made(rm, rm.getRoi(rm.getCount() - 1), ownMark); return CalciumOutlines.idOf(rm.getRoi(rm.getCount() - 1)) }   // (the ROI Manager turns down an outline equal to its last one)
     return null
 }
+/** A cell loaded from a file is noted as kept for this recording and made on "the file <name>": the record calls it carried over
+ *  from that file, and it is never counted as chosen blind (the plugin cannot know how its outline was chosen). */
+def noteLoaded = { String id, String fileName -> CalciumOutlines.notes(rm, CalciumOutlines.MADE)[id] = CalciumOutlines.FILE + fileName + '\n\n'; CalciumOutlines.notes(rm, CalciumOutlines.KEPT)[id] = ownMark }
 def acceptAt = { int x, int y ->
     def hit = unusedProposals(cellRois()).findAll { !hiddenKinds.contains(kindOf(it)) && it.roi.contains(x, y) }
     if (hit.isEmpty()) return false
@@ -8334,7 +8609,7 @@ def walkLeft = { -> walk == null ? [] : openItems(walk.every == true).findAll { 
 walkShow = { Map item, String said = null ->
     if (walk == null) return
     Map now = walkStatus(item)
-    walk.item = item; walk.shape = now.roi; walk.status = now.status; walk.redraw = false
+    walk.item = item; walk.shape = now.roi; walk.status = now.status; walk.redraw = false; walk.join = false
     steps.colourPic.deleteRoi(); rm.deselect()
     if (now.roi != null) walkView(now.roi as Roi)
     int done = (walk.done as Set).size(), left = walkLeft().size()
@@ -8374,8 +8649,8 @@ def walkStart = { ->
     boolean every = openItems().isEmpty()
     if (openItems(every).isEmpty()) return
     def canvas = steps.colourPic.getCanvas()
-    walk = [every: every, done: [] as Set, skipped: [] as Set, shown: [], pos: -1, item: null, shape: null, status: '', hide: false, redraw: false, view: canvas == null ? null : new java.awt.Rectangle(canvas.getSrcRect())]
-    removeMode.setSelected(false); rm.deselect(); steps.colourPic.deleteRoi()
+    walk = [every: every, done: [] as Set, skipped: [] as Set, shown: [], pos: -1, item: null, shape: null, status: '', hide: false, redraw: false, join: false, view: canvas == null ? null : new java.awt.Rectangle(canvas.getSrcRect())]
+    removeMode.setSelected(false); rm.deselect(); joinPicks.clear(); steps.colourPic.deleteRoi()
     checkBtn.getParent()?.setVisible(false); walkRows.setVisible(true); frame.refreshContents()
     java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().addKeyEventDispatcher(walkKeys)
     walkNext(every ? 'Second pass: every measured cell, one by one.' : null)
@@ -8491,18 +8766,161 @@ def walkAgain = { String undoneKey = null ->
     Map now = walkStatus(walk.item as Map)
     if (now.status == 'open' || (walk.done as Set).contains((walk.item as Map).key)) walkShow(walk.item as Map) else walkNext()
 }
+// ---- Join: the pieces of one cell become one outline ----
+// Cellpose cuts some cells into two to four pieces. Join makes them one outline (CalciumJoin.join: the union of the pieces, gaps
+// of up to 2 pixels closed and holes filled). The joined outline keeps the name and ID of the piece that is a cell (the largest,
+// when several are), or the ID of the largest suggestion when none is, and it is a cell a person chose: checked, chosen
+// "joined", its shape changed. The other pieces go: a joined suggestion is not offered again, a joined cell leaves the list and
+// its ID is not used again. One change, which Undo takes back whole. Nothing is measured and nothing of the response is shown.
+/** What is to be joined. items: cells (an outline of the list, or its ID) and suggestions on offer (an entry of proposals, a
+ *  walk item, or the suggestion's outline), two or more. An entry of a suggestion that has become a cell since (clicked, say)
+ *  is that cell. [pieces, roi: the joined outline, area, closed] or [problem: why not]. */
+def joinPlan = { List items ->
+    Roi[] held = rm.getRoisAsArray(); Roi[] all = cellRois(); List offered = unusedProposals(all)
+    def sameShape = { Roi a, Roi b -> a.getBounds() == b.getBounds() && CalciumMeasurement.shapeId(a) == CalciumMeasurement.shapeId(b) }
+    def cellPiece = { String id -> int i = id ? held.findIndexOf { it != null && it.isArea() && CalciumOutlines.idOf(it) == id } : -1
+        i < 0 ? null : [kind: 'cell', id: id, roi: held[i], name: rm.getName(i) ?: '', area: held[i].getContainedPoints().length] }
+    def offeredPiece = { p -> def on = p == null ? null : offered.find { it.is(p) }
+        on == null ? null : [kind: 'suggestion', id: CalciumOutlines.idOf(on.roi as Roi), roi: on.roi, p: on, name: '', area: (on.roi as Roi).getContainedPoints().length] }
+    // an outline: the cell with its ID, else the cell of the same shape, else the suggestion on offer that it is
+    def roiPiece = { Roi r -> if (r == null) return null
+        Map found = null; String id = r.getProperty('calcium.roi.id')
+        if (id) found = cellPiece(id)
+        if (found == null) { int i = held.findIndexOf { it != null && it.isArea() && sameShape(it, r) }; if (i >= 0) found = cellPiece(CalciumOutlines.idOf(held[i])) }
+        found ?: offeredPiece(offered.find { (it.roi as Roi).is(r) } ?: offered.find { sameShape(it.roi as Roi, r) }) }
+    List pieces = []
+    for (def one : items) {
+        Map piece = null
+        if (one instanceof CharSequence) piece = cellPiece(one.toString())
+        else if (one instanceof Map && one.kind == 'cell') piece = cellPiece(one.id as String)
+        else if (one instanceof Map && one.kind == 'suggestion') piece = (one.cellId != null ? cellPiece(one.cellId as String) : offeredPiece(one.p)) ?: (one.roi instanceof Roi ? roiPiece(one.roi as Roi) : null)
+        else if (one instanceof Map) piece = offeredPiece(one) ?: (one.roi instanceof Roi ? roiPiece(one.roi as Roi) : null)
+        else if (one instanceof Roi) piece = roiPiece((Roi) one)
+        if (piece == null) return [problem: 'One of these outlines is neither a cell nor a suggestion on offer.']
+        if (!pieces.any { it.kind == piece.kind && (piece.kind == 'cell' ? it.id == piece.id : it.p.is(piece.p)) }) pieces << piece
+    }
+    if (pieces.size() < 2) return [problem: 'It takes two or more outlines to join.']
+    Map made = CalciumJoin.join(pieces.collect { it.roi as Roi }, steps.colourPic.getWidth(), steps.colourPic.getHeight())
+    if (made.problem) return [problem: made.problem]
+    [pieces: pieces, roi: made.roi, area: made.area, closed: made.closed]
+}
+/** Joins as planned. Call it inside a change (cellEdits.change or walkDecide), so that Undo takes it back whole. Returns the
+ *  joined cell's ID. The outlines of the pieces are kept aside as replaced, as Redraw keeps the outline it replaces. */
+def joinApply = { Map plan ->
+    List pieces = plan.pieces as List; List cellsIn = pieces.findAll { it.kind == 'cell' }
+    def largest = { List among -> among.inject(null) { Map best, Map one -> best == null || (one.area as int) > (best.area as int) ? one : best } as Map }
+    Map keeper = largest(cellsIn ?: pieces)
+    String id = keeper.id as String
+    Map carried = carriedIn(cellRois())
+    Map was = keeper.kind == 'cell' ? stateOf(keeper.roi as Roi, carried) : [grade: gradeName(keeper.p)]
+    boolean notBlind = cellsIn.any { notBlindKeys.contains(cellKey(it.roi as Roi)) }   // a piece added outside blind choosing: the joined cell is not blind either
+    // A piece carried over (loaded from a file, kept from another recording, drawn before the plugin started): part of the outline
+    // was not chosen on this recording, so the joined cell is carried over from where the keeper came from, or else from where
+    // the largest such piece came from, and is never counted as chosen blind.
+    Map from = carried.containsKey(keeper.id) ? keeper : largest(cellsIn.findAll { carried.containsKey(it.id) })
+    String origin = from == null ? null : carried[from.id] as String
+    Roi joined = (Roi) (plan.roi as Roi).clone(); joined.setPosition(0); joined.setStrokeColor(null); joined.setFillColor(null)
+    joined.setProperty('calcium.roi.id', id)
+    pieces.each { Map piece ->
+        Map st = piece.kind == 'cell' ? stateOf(piece.roi as Roi, carried) : [how: '', grade: gradeName(piece.p)]
+        Roi copy = new ij.io.RoiDecoder(RoiEncoder.saveAsByteArray(piece.roi as Roi), 'replaced.roi').getRoi()
+        refused.put('r:' + piece.id + ':' + refused.size(), [roi: copy, replaced: true, joined: id, id: piece.id, name: piece.name ?: '', was: piece.kind, how: st.how ?: '', grade: st.grade ?: '', on: ownMark])
+    }
+    Roi[] held = rm.getRoisAsArray()
+    def indexOf = { String one -> held.findIndexOf { it != null && it.isArea() && CalciumOutlines.idOf(it) == one } }
+    List<Integer> gone = cellsIn.findAll { !it.is(keeper) }.collect { indexOf(it.id as String) }.findAll { it >= 0 }
+    if (keeper.kind == 'cell') {
+        int k = indexOf(id); String name = rm.getName(k)
+        joined.setName((keeper.roi as Roi).getName())
+        rm.setRoi(joined, k); if (name) rm.rename(k, name)
+    }
+    gone.sort().reverseEach { int i -> rm.delete(i) }
+    cellsIn.findAll { !it.is(keeper) }.each { chosenHow.remove(it.id) }
+    if (keeper.kind != 'cell') id = addCell(joined) ?: id
+    noteChoice(id, [how: 'joined', grade: was.grade ?: '', checked: true, checkedHow: 'joined', shape: 'joined'] + (origin != null ? [carried: origin] : [:]))
+    if (notBlind && blindCellKeys == null) { Roi now = cellRois().find { CalciumOutlines.idOf(it) == id }; if (now != null) notBlindKeys.add(cellKey(now)) }
+    id
+}
+/** What a join made, beyond "one cell now", in words (each sentence with a space before it): a cell carried over because a
+ *  piece of it was, and a cell at the picture's edge, which is left out while the edge box is ticked. */
+def joinedSaid = { String id ->
+    Roi[] all = cellRois(); Roi made = all.find { CalciumOutlines.idOf(it) == id }
+    if (made == null) return ''
+    String origin = carriedIn(all)[id] as String
+    (origin == null ? '' : ' It is recorded as ' + CalciumOutlines.carriedText(origin).uncapitalize() + ', as a piece of it was: never as chosen blind.') +
+        (edgeBox.isSelected() && steps.nearEdge(made) ? ' It is within ' + CalciumSteps.EDGE_MARGIN + ' pixels of the picture\'s edge and left out while the edge box is ticked.' : '')
+}
+/** Joins outlines as the Join button does, as one change that Undo takes back. items as for joinPlan. Only for a person's own
+ *  decision: an automatic rule may propose pieces to join, never join them. [joined: true, id, name, pieces, area, closed,
+ *  carried, edge] (the joined cell's ID and name, how many pieces, its pixels, the pixels filled between the pieces, where it
+ *  was carried over from or null, and whether it is left out at the picture's edge) or [problem: why not]. */
+def joinOutlines = { List items, String label = null ->
+    Map plan = joinPlan(items)
+    if (plan.problem) return [problem: plan.problem]
+    String id = null; int n = (plan.pieces as List).size()
+    cellEdits.change(label ?: 'join ' + n + ' outlines') { id = joinApply(plan) }
+    rm.deselect(); joinPicks.clear(); steps.colourPic.deleteRoi(); refresh(true)
+    if (walk != null) walkAgain()
+    Roi[] held = rm.getRoisAsArray(); int at = held.findIndexOf { it != null && it.isArea() && CalciumOutlines.idOf(it) == id }
+    Roi[] all = cellRois(); Roi made = all.find { CalciumOutlines.idOf(it) == id }
+    [joined: true, id: id, name: at >= 0 ? (rm.getName(at) ?: '') : '', pieces: n, area: plan.area, closed: plan.closed,
+     carried: carriedIn(all)[id], edge: made != null && edgeBox.isSelected() && steps.nearEdge(made)]
+}
+/** J in the walk: the outline shown is a piece of a cell. The next click on the picture names a neighbouring piece. */
+def walkJoinArm = { ->
+    if (walk == null || walk.item == null || walk.redraw == true) return
+    Map now = walkStatus(walk.item as Map)
+    if (now.status == 'gone' || now.status == 'refused') { walkShow(walk.item as Map, 'There is no outline here to join.'); return }
+    walk.join = true; steps.colourPic.deleteRoi()
+    int tool = ij.gui.Toolbar.getToolId()
+    if (!testGui && tool in [ij.gui.Toolbar.POLYGON, ij.gui.Toolbar.POLYLINE, ij.gui.Toolbar.ANGLE, ij.gui.Toolbar.MAGNIFIER, ij.gui.Toolbar.HAND]) IJ.setTool('oval')   // with these a click is not passed on
+    walkLine.say('<b>Join:</b> click the neighbouring outline that is part of the same cell (a cell or a suggestion). <b>Esc</b> leaves the outline as it is.')
+    refresh(true)
+}
+/** The click that names the neighbouring piece: the two become one cell, and the joined cell is the outline shown, so that J
+ *  adds a third piece. True when the click was the join's (also when it named nothing that can be joined: J stays on). */
+def walkJoinAt = { int x, int y ->
+    if (walk == null || walk.join != true || walk.item == null) return false
+    Map item = walk.item as Map; Map now = walkStatus(item)
+    if (now.roi == null || now.status == 'gone' || now.status == 'refused') { walkShow(item, 'There is no outline here to join.'); return true }
+    Roi shown = now.roi as Roi; String shownId = walkCellId(item)
+    Roi[] all = cellRois()
+    def size = { Roi r -> r.getBounds().width * r.getBounds().height }
+    Roi cell = all.findAll { it.contains(x, y) && CalciumOutlines.idOf(it) != shownId }.min { size(it) }
+    def offer = unusedProposals(all).findAll { shownKind(it) && (it.roi as Roi).contains(x, y) && !(it.roi as Roi).is(shown) }.min { size(it.roi as Roi) }
+    def other = cell != null && (offer == null || size(cell) <= size(offer.roi as Roi)) ? CalciumOutlines.idOf(cell) : offer
+    if (other == null) { walkLine.say('<b>Join:</b> ' + (shown.contains(x, y) ? 'that is the outline shown.' : 'there is no other outline there.') + ' Click inside the neighbouring outline that is part of the same cell, or press <b>Esc</b>.'); return true }
+    Map plan = joinPlan([shownId ?: item.p, other])
+    if (plan.problem) { walkLine.say('<b>Not joined.</b> ' + plan.problem + ' Click another outline, or press <b>Esc</b>.'); return true }
+    String id = null
+    def top = cellEdits.history.isEmpty() ? null : cellEdits.history.last()
+    walkDecide('join outlines') { id = joinApply(plan) }
+    def after = cellEdits.history.isEmpty() ? null : cellEdits.history.last()
+    if (after != null && !after.is(top)) after.walkAlso = ['c:' + id]   // Undo offers the outlines it brings back again
+    if (item.kind == 'suggestion') item.cellId = id
+    Roi made = cellRois().find { CalciumOutlines.idOf(it) == id }
+    if (made == null) { walkNext(); return true }
+    def b = made.getBounds()
+    Map joinedItem = [key: 'c:' + id, kind: 'cell', id: id, roi: made, cx: b.getCenterX(), cy: b.getCenterY()]
+    (walk.done as Set) << joinedItem.key
+    walk.shown = (walk.shown as List).take((walk.pos as int) + 1) + [joinedItem]; walk.pos = (walk.shown as List).size() - 1
+    walkShow(joinedItem, 'Joined: ' + (plan.pieces as List).size() + ' outlines are one cell now, checked by you.' + CalciumInstaller.escape(joinedSaid(id) as String) + ' J adds another piece; K goes on.')
+    true
+}
 /** A key of the walk. pressed: the key went down (H hides every outline for as long as it is held). True when the key was the walk's. */
 def walkKey = { int code, boolean pressed ->
     if (walk == null) return false
     def K = java.awt.event.KeyEvent
     if (code == K.VK_H) { if (walk.hide != pressed) { walk.hide = pressed; refresh(true) }; return true }
-    if (!(code in [K.VK_K, K.VK_N, K.VK_R, K.VK_S, K.VK_B, K.VK_ESCAPE, K.VK_ENTER])) return false
+    if (!(code in [K.VK_K, K.VK_N, K.VK_R, K.VK_S, K.VK_B, K.VK_J, K.VK_ESCAPE, K.VK_ENTER])) return false
     if (!pressed) return true
-    boolean drawing = walk.redraw == true
-    if (code == K.VK_ESCAPE) { if (drawing) { walk.redraw = false; steps.colourPic.deleteRoi(); walkShow(walk.item as Map, 'Redraw left: the outline is as it was.') } else walkEnd() }
+    boolean drawing = walk.redraw == true, joining = walk.join == true
+    if (code == K.VK_ESCAPE) { if (drawing) { walk.redraw = false; steps.colourPic.deleteRoi(); walkShow(walk.item as Map, 'Redraw left: the outline is as it was.') } else if (joining) walkShow(walk.item as Map, 'Join left: nothing was joined.') else walkEnd() }
     else if (code == K.VK_ENTER) { if (drawing) walkRedrawTake() }
+    else if (joining) { }                 // while the neighbouring piece is to be clicked the other keys wait
     else if (code == K.VK_R) { if (drawing) walkRedrawTake() else walkRedrawArm() }
     else if (drawing) { }                 // while an outline is being drawn the other keys wait
+    else if (code == K.VK_J) walkJoinArm()
     else if (code == K.VK_K) walkKeep()
     else if (code == K.VK_N) walkNot()
     else if (code == K.VK_S) walkSkip()
@@ -8520,7 +8938,7 @@ walkKeys = { java.awt.event.KeyEvent e ->
     boolean plain = !(e.isMetaDown() || e.isControlDown() || e.isAltDown())
     if (onPlugin && (!plain || at instanceof javax.swing.text.JTextComponent)) return false
     boolean ours = false
-    if (e.getID() == java.awt.event.KeyEvent.KEY_TYPED) ours = 'knrsbh'.indexOf((int) Character.toLowerCase(e.getKeyChar())) >= 0
+    if (e.getID() == java.awt.event.KeyEvent.KEY_TYPED) ours = 'knrsbhj'.indexOf((int) Character.toLowerCase(e.getKeyChar())) >= 0
     else if (plain) { try { ours = walkKey(e.getKeyCode(), e.getID() == java.awt.event.KeyEvent.KEY_PRESSED) } catch (Throwable t) { status.setText('' + t) } }
     if (onPicture || ours) { e.consume(); return true }
     false
@@ -8529,6 +8947,7 @@ checkBtn.addActionListener({ e -> walkStart() } as java.awt.event.ActionListener
 keepBtn.addActionListener({ e -> walkKeep() } as java.awt.event.ActionListener)
 notCellBtn.addActionListener({ e -> walkNot() } as java.awt.event.ActionListener)
 redrawBtn.addActionListener({ e -> if (walk?.redraw == true) walkRedrawTake() else walkRedrawArm() } as java.awt.event.ActionListener)
+joinKeyBtn.addActionListener({ e -> walkJoinArm() } as java.awt.event.ActionListener)
 skipBtn.addActionListener({ e -> walkSkip() } as java.awt.event.ActionListener)
 backBtn.addActionListener({ e -> walkBack() } as java.awt.event.ActionListener)
 stopCheckBtn.addActionListener({ e -> walkEnd() } as java.awt.event.ActionListener)
@@ -8552,7 +8971,9 @@ def takeBackAt = { int x, int y ->
 String progressName = imp.getTitle(); if (progressName.lastIndexOf('.') > 0) progressName = progressName.substring(0, progressName.lastIndexOf('.'))
 File progressZip = new File(outDir, progressName + '_cells_in_progress.zip'), progressCsv = new File(outDir, progressName + '_cells_in_progress.csv')
 List<String> PROGRESS_COLUMNS = ['Kind', 'Entry', 'ROI_ID', 'Name', 'Chosen_how', 'Suggestion_grade', 'Checked_by_person', 'Checked_how', 'Shape_changed', 'Chosen_blind', 'Was', 'Response_shown_when_refused', 'Key',
-    'Recording', 'Recording_print', 'Blind_frames', 'Response_shown', 'Plugin_version', 'Saved_at']
+    'Carried_over', 'Recording', 'Recording_print', 'Blind_frames', 'Response_shown', 'Plugin_version', 'Saved_at']
+// Carried_over: for a cell not chosen on this recording (loaded from a file, kept from another recording, drawn before the plugin
+// started, or joined from such a piece), where it came from, in the words of the cell selection basis; empty for the others.
 String progressSaved = null; long progressAt = 0L
 Map progressOffer = null             // progress of an earlier sitting on this recording, still on offer
 def blindFramesNow = { -> steps.blindLast > 0 ? steps.blindFirst + '-' + steps.blindLast : '' }
@@ -8580,15 +9001,17 @@ def writeProgress = { ->
             Roi c = (Roi) outline.clone(); c.setPosition(0); String id = CalciumOutlines.idOf(c); Map st = stateOf(c, carried)
             String entry = String.format('cell_%04d.roi', ++number)
             String blindly = !blindKept || carried.containsKey(id) ? '' : '' + (blindCellKeys != null ? blindCellKeys.contains(cellKey(c)) : !notBlindKeys.contains(cellKey(c)))
-            rows << ['cell', entry, id, rm.getName(i) ?: '', st.how ?: '', st.grade ?: '', st.checked == true, st.checkedHow ?: '', st.shape ?: '', blindly, '', '', ''] + about
+            rows << ['cell', entry, id, rm.getName(i) ?: '', st.how ?: '', st.grade ?: '', st.checked == true, st.checkedHow ?: '', st.shape ?: '', blindly, '', '', '', carried.containsKey(id) ? CalciumOutlines.carriedText(carried[id] as String) : ''] + about
             entries << entry; shapes << RoiEncoder.saveAsByteArray(c)
         }
         refusedHere(true).eachWithIndex { String key, Map gone, int i ->
             String entry = String.format('%s_%04d.roi', gone.replaced ? 'replaced' : 'not_a_cell', i + 1)
-            rows << [gone.replaced ? 'replaced' : 'not a cell', entry, gone.id ?: '', gone.name ?: '', gone.how ?: '', gone.grade ?: '', false, '', '', '', gone.was ?: '', gone.replaced ? '' : gone.shown == true, key] + about
+            Map goneFrom = gone.replaced || gone.was != 'cell' ? [:] : carriedIn([gone.roi as Roi] as Roi[])   // a cell refused: where it came from, should it be taken back
+            String from = (gone.state as Map)?.carried != null ? (gone.state as Map).carried as String : goneFrom.isEmpty() ? null : goneFrom.values().first() as String
+            rows << [gone.replaced ? 'replaced' : 'not a cell', entry, gone.id ?: '', gone.name ?: '', gone.how ?: '', gone.grade ?: '', false, '', '', '', gone.was ?: '', gone.replaced ? '' : gone.shown == true, key, from == null ? '' : CalciumOutlines.carriedText(from)] + about
             entries << entry; shapes << RoiEncoder.saveAsByteArray(gone.roi as Roi)
         }
-        if (entries.isEmpty()) rows << ['none', '', '', '', '', '', false, '', '', '', '', '', ''] + about
+        if (entries.isEmpty()) rows << ['none', '', '', '', '', '', false, '', '', '', '', '', '', ''] + about
         File zipPart = new File(progressZip.path + '.part'), csvPart = new File(progressCsv.path + '.part')
         def zip = new ZipOutputStream(new FileOutputStream(zipPart))
         try { entries.eachWithIndex { String entry, int i -> zip.putNextEntry(new ZipEntry(entry)); zip.write(shapes[i]); zip.closeEntry() } } finally { zip.close() }
@@ -8622,6 +9045,13 @@ def readProgress = { ->
         [about: rows[0], cells: cells, gone: gone]
     } catch (Throwable ignored) { return null }
 }
+/** Where a cell of the progress files came from (an origin as carriedIn gives it), or null when it was chosen on this recording.
+ *  Files written before the column Carried_over name a file only in Chosen_how ("loaded from cells.zip"). */
+def carriedFrom = { Map rec ->
+    String origin = CalciumOutlines.carriedBack(rec.Carried_over as String)
+    if (origin == null && rec.Carried_over == null && (rec.Chosen_how ?: '').startsWith('loaded from ')) origin = CalciumOutlines.FILE + (rec.Chosen_how as String).substring('loaded from '.length())
+    origin
+}
 /** The cells of the earlier sitting take the place of the list, as one step that Undo takes back. */
 def continueProgress = { ->
     Map saved = progressOffer; if (saved == null) return false
@@ -8640,7 +9070,10 @@ def continueProgress = { ->
             int before = rm.getCount(); rm.addRoi(shape); if (rm.getCount() == before) return
             if (rec.Name) rm.rename(rm.getCount() - 1, rec.Name as String)
             Roi added = rm.getRoi(rm.getCount() - 1); CalciumOutlines.made(rm, added, ownMark)
-            noteChoice(CalciumOutlines.idOf(added), [how: rec.Chosen_how ?: '', grade: rec.Suggestion_grade ?: '', checked: rec.Checked_by_person == 'true', checkedHow: rec.Checked_how ?: '', shape: rec.Shape_changed ?: ''])
+            // still carried over from where it came from: a file, another recording, before the plugin started
+            String origin = carriedFrom(rec)
+            noteChoice(CalciumOutlines.idOf(added), [how: rec.Chosen_how ?: '', grade: rec.Suggestion_grade ?: '', checked: rec.Checked_by_person == 'true', checkedHow: rec.Checked_how ?: '', shape: rec.Shape_changed ?: ''] + (origin != null ? [carried: origin] : [:]))
+            if (origin != null && origin.startsWith(CalciumOutlines.FILE)) noteLoaded(CalciumOutlines.idOf(added), origin.substring(CalciumOutlines.FILE.length()))
             // blind or not: a cell stays "chosen blind" only when it was so in the earlier sitting, on the very frames this window chooses blind on
             String key = cellKey(added)
             if (sameFrames && rec.Chosen_blind == 'true') { notBlindKeys.remove(key); if (blindCellKeys != null) blindCellKeys.add(key) }
@@ -8648,7 +9081,7 @@ def continueProgress = { ->
         }
         gone.each { Map rec -> boolean replaced = rec.Kind == 'replaced'
             Map entry = [roi: rec.roi, id: rec.ROI_ID ?: '', name: rec.Name ?: '', was: rec.Was ?: '', how: rec.Chosen_how ?: '', grade: rec.Suggestion_grade ?: '', shown: rec.Response_shown_when_refused == 'true', on: ownMark]
-            if (replaced) entry.replaced = true else if (rec.Was == 'cell') entry.state = [how: rec.Chosen_how ?: '', grade: rec.Suggestion_grade ?: '', checked: false, checkedHow: '', shape: '']
+            if (replaced) entry.replaced = true else if (rec.Was == 'cell') { String origin = carriedFrom(rec); entry.state = [how: rec.Chosen_how ?: '', grade: rec.Suggestion_grade ?: '', checked: false, checkedHow: '', shape: ''] + (origin != null ? [carried: origin] : [:]) }
             refused.put((rec.Key ?: (replaced ? 'r:' : 's:') + rec.Entry) as String, entry)
         }
     }
@@ -9120,6 +9553,7 @@ def undoLast = { ->
     def top = cellEdits.history.isEmpty() ? null : cellEdits.history.last()
     String said = cellEdits.undo(); boolean undone = top != null && !cellEdits.history.any { it.is(top) }
     updateEditHint(said + (removeMode.isSelected() ? '<br><b>Removal mode is ON.</b> Turn it off to accept suggestions.' : '')); refresh(true)
+    if (walk != null && undone && top.walkAlso) (walk.done as Set).removeAll(top.walkAlso as List)   // a join: the outlines it brings back are offered again
     if (walk != null) walkAgain(undone ? (top.walkKey as String) : null)   // while checking one by one, the outline that step was about is shown again
 }
 removeBtn.addActionListener({ e -> if (!removeSelected()) updateEditHint('Click inside a white cell outline first, or turn on <b>Click cells to remove</b>. You can also select cells in the ROI Manager list.') } as java.awt.event.ActionListener)
@@ -9128,8 +9562,114 @@ removeMode.addActionListener({ e ->
     if (removeMode.isSelected()) { IJ.setTool('oval'); steps.colourPic.deleteRoi(); updateEditHint('<b>Removal mode is ON:</b> click inside each white cell outline to remove it. Undo restores mistakes. Turn this off to accept suggestions.') }
     else leaveRemoveMode()
 } as java.awt.event.ActionListener)
-def clickCellAt = { int x, int y ->
+/** Shift-click outside the walk: the outline under the click joins the outlines selected for Join, or leaves them again. A cell
+ *  is selected in the ROI Manager (drawn thicker); a suggestion is drawn thick in its own colour. True when an outline was there. */
+def pickForJoin = { int x, int y ->
+    int i = cellEdits.hit(x, y)
+    if (i >= 0) {
+        List<Integer> chosen = rm.getSelectedIndexes() as List<Integer>
+        if (chosen.contains(i)) chosen.remove((Object) i) else chosen << i
+        if (chosen.isEmpty()) rm.deselect() else rm.setSelectedIndexes(chosen as int[])
+    } else {
+        def offer = unusedProposals(cellRois()).findAll { shownKind(it) && (it.roi as Roi).contains(x, y) }.min { (it.roi as Roi).getBounds().width * (it.roi as Roi).getBounds().height }
+        if (offer == null) return false
+        if (joinPicks.any { it.is(offer) }) joinPicks.removeAll { it.is(offer) } else joinPicks << offer
+    }
+    steps.colourPic.deleteRoi(); refresh(true)
+    Roi[] held = rm.getRoisAsArray(); int n = (rm.getSelectedIndexes().count { int k -> k < held.length && held[k] != null && held[k].isArea() } as int) + joinPicks.size()
+    updateEditHint('<b>' + n + (n == 1 ? ' outline' : ' outlines') + ' selected to join.</b> ' + (n < 2 ? 'Shift-click the other pieces of the cell.' : 'Shift-click another piece, or press <b>Join</b>.'))
+    true
+}
+/** The Join button: the cells selected in the ROI Manager and the suggestions shift-clicked become one cell. While checking one
+ *  by one it does what J does. */
+def joinSelected = { ->
+    if (walk != null) { walkJoinArm(); return false }
+    Roi[] held = rm.getRoisAsArray()
+    List items = rm.getSelectedIndexes().findAll { int i -> i < held.length && held[i] != null && held[i].isArea() }.collect { int i -> CalciumOutlines.idOf(held[i]) }
+    List offered = unusedProposals(cellRois())
+    items.addAll(joinPicks.findAll { p -> offered.any { it.is(p) } })
+    if (items.size() < 2) { updateEditHint('To join, select two or more outlines: <b>shift-click</b> each piece of the cell on the picture (cells or suggestions), or select them in the ROI Manager. Then press <b>Join</b>.'); return false }
+    Map done = joinOutlines(items)
+    if (done.problem) { updateEditHint('<b>Not joined.</b> ' + CalciumInstaller.escape(done.problem as String) + ' Join is for the pieces of one cell, with gaps of up to ' + CalciumJoin.GAP + ' pixels between them.'); return false }
+    int filled = done.closed as int
+    updateEditHint('<b>Joined:</b> ' + done.pieces + ' outlines are one cell now (white: ' + (done.carried == null ? 'chosen' : 'checked') + ' by you).' + CalciumInstaller.escape(joinedSaid(done.id as String) as String) +
+        (filled > 0 ? ' ' + filled + (filled == 1 ? ' pixel' : ' pixels') + ' between the pieces or inside them were filled.' : '') + ' <b>Undo</b> brings the pieces back.')
+    true
+}
+joinBtn.addActionListener({ e -> joinSelected() } as java.awt.event.ActionListener)
+// ---- Load outlines from a file ----
+/** Adds the outlines of a file (a .zip of ImageJ outlines, or one .roi) as cells not yet checked, as one change that Undo takes
+ *  back. An outline that shares more than half of the smaller one's pixels with a cell already there, or with one added before
+ *  it from the file, is skipped; so is one that shares more than half with an outline a person said is not a cell on this
+ *  recording (that decision stands until the person takes it back); one that is not an area, cannot be read or does not lie
+ *  wholly inside the picture is refused. An outline added that shares 30 to 50 % of the smaller one's pixels with another cell is
+ *  counted, so the message can say how many to look at. The cells are recorded as carried over from the file, as outlines kept
+ *  from another recording are: the plugin cannot know how they were chosen, so they are never counted as chosen blind. Nothing
+ *  of the response is shown. Returns [file, added, skipped, notCells, refused, edge, overlapping, reasons] or [problem]. */
+def loadOutlines = { File file ->
+    List<Map> found
+    try { found = CalciumJoin.readOutlines(file) } catch (Throwable t) { return [problem: file.getName() + ' could not be read (' + (t.getMessage() ?: t.getClass().getSimpleName()) + ').'] }
+    if (found.isEmpty()) return [problem: file.getName() + ' holds no outlines.']
+    stopWalk()
+    int width = steps.colourPic.getWidth(), height = steps.colourPic.getHeight()
+    List have = cellRois().collect { CalciumJoin.pixels(it) }
+    List notCells = refusedHere().values().findAll { it.roi instanceof Roi }.collect { CalciumJoin.pixels(it.roi as Roi) }   // a person said: not a cell
+    List<Roi> taking = []; List<Boolean> partly = []; int skipped = 0, refusedBefore = 0; Map<String, Integer> reasons = [:]
+    def refuse = { String why -> reasons[why] = (reasons[why] ?: 0) + 1 }
+    found.each { Map one ->
+        Roi r = one.roi as Roi
+        if (r == null) { refuse('could not be read'); return }
+        if (!r.isArea()) { refuse('not an outline of an area'); return }
+        def b = r.getBounds()
+        if (b.x < 0 || b.y < 0 || b.x + b.width > width || b.y + b.height > height) { refuse('not inside the picture'); return }
+        def pixels = CalciumJoin.pixels(r)
+        if (pixels.area == 0) { refuse('not an outline of an area'); return }
+        boolean most = false, some = false
+        for (def other : have) {
+            int least = Math.min((other as CalciumJoin.Pixels).area, pixels.area), common = CalciumJoin.shared(other as CalciumJoin.Pixels, pixels)
+            if (least > 0 && 2 * common > least) { most = true; break }
+            if (least > 0 && 10 * common >= 3 * least) some = true
+        }
+        if (most) { skipped++; return }
+        if (notCells.any { CalciumJoin.overlapsMostly(it as CalciumJoin.Pixels, pixels) }) { refusedBefore++; return }
+        have << pixels; taking << r; partly << some
+    }
+    List<String> ids = []; int overlapping = 0
+    if (!taking.isEmpty()) cellEdits.change('load ' + taking.size() + (taking.size() == 1 ? ' outline' : ' outlines') + ' from ' + file.getName()) {
+        taking.eachWithIndex { Roi r0, int k ->
+            Roi r = (Roi) r0.clone(); r.setFillColor(null)
+            String id = addCell(r); if (id == null) return
+            noteLoaded(id, file.getName())
+            noteChoice(id, [how: 'loaded from ' + file.getName(), grade: '', checked: false])
+            ids << id; if (partly[k]) overlapping++
+        }
+    }
+    rm.deselect(); joinPicks.clear(); steps.colourPic.deleteRoi(); refresh(true)
+    int edge = edgeBox.isSelected() ? (cellRois().count { ids.contains(CalciumOutlines.idOf(it)) && steps.nearEdge(it) } as int) : 0
+    [file: file.getName(), added: ids.size(), skipped: skipped + (taking.size() - ids.size()), notCells: refusedBefore, refused: reasons.values().sum(0) as int, edge: edge, overlapping: overlapping, reasons: reasons]
+}
+/** What a load did, in words, under the cell controls. */
+def loadSaid = { Map got ->
+    if (got == null) return
+    if (got.problem) { updateEditHint('<b>Not loaded:</b> ' + CalciumInstaller.escape(got.problem as String)); return }
+    int added = got.added as int, skipped = got.skipped as int, refusedNow = got.refused as int, edge = got.edge as int
+    int notCells = (got.notCells ?: 0) as int, overlapping = (got.overlapping ?: 0) as int
+    String why = (got.reasons as Map).collect { k, v -> v + ' ' + k }.join(', ')
+    updateEditHint('<b>' + (added > 0 ? 'Loaded from ' : 'Nothing loaded from ') + CalciumInstaller.escape(got.file as String) + ':</b> ' + added + ' added as cells not yet checked (yellow), ' +
+        skipped + ' skipped' + (skipped > 0 ? ' (' + (skipped == 1 ? 'it overlaps' : 'each overlaps') + ' a cell already there by more than half)' : '') +
+        (notCells > 0 ? ', ' + notCells + ' not added because you said ' + (notCells == 1 ? 'it is not a cell (with "not cells" shown, a click on it' : 'they are not cells (with "not cells" shown, a click on one') + ' takes that back)' : '') +
+        ', ' + refusedNow + ' refused' + (refusedNow > 0 ? ' (' + CalciumInstaller.escape(why) + ')' : '') + '.' +
+        (overlapping > 0 ? ' ' + overlapping + ' of those added ' + (overlapping == 1 ? 'overlaps' : 'overlap') + ' another cell by 30 to 50 % of the smaller of the two: Check one by one shows ' + (overlapping == 1 ? 'it' : 'them') + '.' : '') +
+        (edge > 0 ? ' ' + edge + ' of those added ' + (edge == 1 ? 'is' : 'are') + ' at the picture\'s edge and left out while the edge box is ticked.' : '') +
+        (added > 0 ? ' They are recorded as carried over from the file, never as chosen blind. <b>Undo</b> takes the whole load back.' : ''))
+}
+Closure chooseOutlineFile = { -> def od = new ij.io.OpenDialog('Load outlines: a .zip of ImageJ outlines, or one .roi'); od.getFileName() == null ? null : new File(od.getPath()) }
+loadBtn.addActionListener({ e -> File file = chooseOutlineFile(); if (file != null) loadSaid(loadOutlines(file)) } as java.awt.event.ActionListener)
+def clickCellAt = { int x, int y, boolean shift = false ->
     if (walk != null && walk.redraw == true) return false     // an outline is being drawn for the walk: a click is part of the drawing
+    if (walk != null && walk.join == true) return walkJoinAt(x, y)   // J: the click names the neighbouring piece
+    if (shift && walk == null && !removeMode.isSelected()) return pickForJoin(x, y)
+    joinPicks.clear()                                         // a plain click starts a new selection
     if (removeMode.isSelected()) {
         int count = cellEdits.remove([cellEdits.hit(x, y)])
         steps.colourPic.deleteRoi(); refresh(true)
@@ -9155,8 +9695,8 @@ if (steps.colourPic.getCanvas() != null) {
             if (Math.abs(e.getX() - px0) > 3 || Math.abs(e.getY() - py0) > 3) return                 // a drag is drawing, not a click
             int tool = ij.gui.Toolbar.getToolId()
             if (tool == ij.gui.Toolbar.POLYGON || tool == ij.gui.Toolbar.POLYLINE || tool == ij.gui.Toolbar.ANGLE || tool == ij.gui.Toolbar.MAGNIFIER || tool == ij.gui.Toolbar.HAND) return
-            int x = canvas.offScreenX(e.getX()), y = canvas.offScreenY(e.getY())
-            javax.swing.SwingUtilities.invokeLater { try { clickCellAt(x, y) } catch (Throwable t) { status.setText("" + t) } }
+            int x = canvas.offScreenX(e.getX()), y = canvas.offScreenY(e.getY()); boolean shift = e.isShiftDown()
+            javax.swing.SwingUtilities.invokeLater { try { clickCellAt(x, y, shift) } catch (Throwable t) { status.setText("" + t) } }
         }
     }
     def cellMotion = new java.awt.event.MouseMotionAdapter() {
@@ -9337,7 +9877,7 @@ go.addActionListener({ e ->
             steps.log.removeAll { it.startsWith('Checked by a person:') || it.startsWith('Looked at and refused:') }
             List<String> openIds = names.findAll { chosenByCell[it]?.checked != true } as List<String>
             steps.notChecked = openIds as Set<String>
-            if (openIds.isEmpty()) steps.say('Checked by a person: all ' + cells.length + ' measured cells (each one clicked, drawn, redrawn or kept one by one).')
+            if (openIds.isEmpty()) steps.say('Checked by a person: all ' + cells.length + ' measured cells (each one clicked, drawn, redrawn' + (names.any { chosenByCell[it]?.checkedHow == 'joined' } ? ', joined' : '') + ' or kept one by one).')
             else {
                 Map<String, Integer> byHow = [:]; openIds.each { String how = chosenByCell[it].how ?: 'chosen'; byHow[how] = (byHow[how] ?: 0) + 1 }
                 boolean one = openIds.size() == 1
@@ -9413,7 +9953,9 @@ if (!clearedAtStart.isEmpty()) {
 if (testGui) { binding.setVariable("hooks", [nextLine: nextLine, addRespondersBtn: addRespondersBtn, addMissedBtn: addMissedBtn, continueBtn: continueBtn, acceptAllBtn: acceptAllBtn, autoSuggestAsked: { -> autoSuggestAsked }, legendClicked: { String k, boolean o -> legendClicked.call(k, o) }, hiddenKinds: hiddenKinds, cellRois: cellRois, sensBox: sensBox, basisFor: basisFor, responseSeen: { -> responseSeen }, reveal: { -> reveal() }, runSensitivity: runSensitivity, trace: trace, respondsLegend: respondsLegend, viewAllBtn: viewAllBtn, viewBaselineBtn: viewBaselineBtn, viewResponseBtn: viewResponseBtn, viewGrayBtn: viewGrayBtn, kindOf: kindOf, stripLegend: stripLegend, legend: legend, evidenceText: evidenceText, forStepFour: forStepFour, selectionNote: selectionNote, selectionBasis: { -> selectionBasis }, changeBtn: changeBtn, changeRecording: changeRecording, continueBtn: continueBtn, backToCellsBtn: backToCellsBtn, backToMeasureBtn: backToMeasureBtn, cards: [s1, s2, s3, s4], recordingNote: recordingNote, detectionProgress: detectionProgress, suggestBtn: suggestBtn, edgeBox: edgeBox, addBtn: addBtn, setForceFresh: { boolean v -> forceFresh = v }, setupCellpose: setupCellpose, findCellposePython: findCellposePython, setupBtn: setupBtn, setupRow: setupRow, cpLabel: cpLabel, showCellposeState: showCellposeState, setupText: SETUP_TEXT, saveMovie: saveMovie, makeMovie: makeMovie, rm: rm, refresh: refresh, go: go, status: status, steps: steps, outDir: outDir, viewSwitch: viewSwitch, hiddenLine: hiddenLine, showSwitches: legendEntries, moreBtn: moreBtn, recordingName: recordingName, frame: frame, suggest: suggest, acceptAt: acceptAt, acceptAll: acceptAll, acceptUnsure: acceptUnsure, hoverAt: hoverAt, proposals: proposals, result: result, info: info, removeSelected: removeSelected, undoLast: undoLast, root: root, ownMark: ownMark, reopenBtn: reopenBtn, recordingReady: recordingReady, recordingClosed: recordingClosed, carriedIn: carriedIn, setOpenAgain: { Closure c -> openAgain = c }, analysisMeasurement: { -> analysisMeasurement }, editHint: editHint, undoBtn: undoBtn, askChange: askChange, cellEdits: cellEdits,
     checkBtn: checkBtn, keepBtn: keepBtn, notCellBtn: notCellBtn, redrawBtn: redrawBtn, skipBtn: skipBtn, backBtn: backBtn, stopCheckBtn: stopCheckBtn, walkRows: walkRows, walkLine: walkLine, walk: { -> walk }, walkKey: walkKey, walkKeys: walkKeys,
     chosenHow: chosenHow, refused: refused, stateOf: stateOf, openItems: openItems, choiceKey: choiceKey, measuredKey: measuredKey, uncheckedLine: uncheckedLine, clickCellAt: clickCellAt, takeBackAt: takeBackAt,
-    resumeBtn: resumeBtn, resumeRows: resumeRows, resumeNote: resumeNote, writeProgress: writeProgress, continueProgress: continueProgress, progressZip: progressZip, progressCsv: progressCsv]); refresh(true); return }
+    resumeBtn: resumeBtn, resumeRows: resumeRows, resumeNote: resumeNote, writeProgress: writeProgress, continueProgress: continueProgress, progressZip: progressZip, progressCsv: progressCsv,
+    joinBtn: joinBtn, loadBtn: loadBtn, joinKeyBtn: joinKeyBtn, joinPlan: joinPlan, joinOutlines: joinOutlines, joinSelected: joinSelected, joinPicks: joinPicks, pickForJoin: pickForJoin,
+    loadOutlines: loadOutlines, loadSaid: loadSaid, setOutlineChooser: { Closure c -> chooseOutlineFile = c }, moreRows: moreRows, blindKeys: { -> [blind: blindCellKeys, notBlind: notBlindKeys] }, cellKey: cellKey]); refresh(true); return }
 frame.setVisible(true)
 timer.start()
 refresh(true)
