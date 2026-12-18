@@ -120,7 +120,7 @@ def main():
         node = shutil.which("node")
         if node:  # the page's script must at least parse; the full browser check is --browser
             subprocess.run([node, "--check", "web/step4.js"], cwd=ROOT, env=env, check=True)
-        for test in ["tests/test_progress.groovy", "tests/test_detection_start.groovy", "tests/test_updates.groovy", "tests/test_install.groovy", "tests/test_latest_base.groovy", "tests/test_analysis_bridge.groovy", "tests/test_measurement_protocol.groovy", "tests/test_web_step4.groovy", "tests/test_call_checks.groovy", "tests/test_review_marks.groovy", "tests/test_estimator.groovy", "tests/test_sensitivity.groovy", "tests/test_step4_carryover.groovy", "tests/test_motion.groovy", "tests/test_grading.groovy", "tests/test_brightness_scale.groovy", "tests/test_rise.groovy"]:
+        for test in ["tests/test_progress.groovy", "tests/test_detection_start.groovy", "tests/test_updates.groovy", "tests/test_install.groovy", "tests/test_latest_base.groovy", "tests/test_analysis_bridge.groovy", "tests/test_measurement_protocol.groovy", "tests/test_web_step4.groovy", "tests/test_call_checks.groovy", "tests/test_review_marks.groovy", "tests/test_estimator.groovy", "tests/test_fading_option.groovy", "tests/test_sensitivity.groovy", "tests/test_step4_carryover.groovy", "tests/test_motion.groovy", "tests/test_grading.groovy", "tests/test_brightness_scale.groovy", "tests/test_rise.groovy", "tests/test_spots.groovy"]:
             subprocess.run([java, "-Djava.awt.headless=true", "-Dfile.encoding=UTF-8", "-cp", os.pathsep.join(str(jar) for jar in jars), "groovy.ui.GroovyMain", test], cwd=ROOT, env=env, check=True)
         subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "tests", "-p", "test_*.py"], cwd=ROOT, env=env, check=True)
         subprocess.run([java, "-Djava.awt.headless=true", "-Dfile.encoding=UTF-8", "-cp", os.pathsep.join(str(jar) for jar in jars), "groovy.ui.GroovyMain", "tests/test_bootstrap.groovy"], cwd=ROOT, env=env, check=True)
@@ -129,6 +129,15 @@ def main():
             subprocess.run([java, "-Dfile.encoding=UTF-8", "-cp", os.pathsep.join(str(jar) for jar in jars), "groovy.ui.GroovyMain", test], cwd=ROOT, env=env, check=True, timeout=60)
         # One recording, its own outlines: several starts of the plugin, each window built and never shown (no Dock icon on a Mac).
         subprocess.run([java, "-Dapple.awt.UIElement=true", "-Dfile.encoding=UTF-8", "-cp", os.pathsep.join(str(jar) for jar in jars), "groovy.ui.GroovyMain", "tests/test_recording_guard.groovy"], cwd=ROOT, env=env, check=True, timeout=300)
+        # The human has the final word on the cells: Check one by one, what the saved record says of it, and the cells in progress on disk.
+        subprocess.run([java, "-Dapple.awt.UIElement=true", "-Dfile.encoding=UTF-8", "-cp", os.pathsep.join(str(jar) for jar in jars), "groovy.ui.GroovyMain", "tests/test_check_one_by_one.groovy"], cwd=ROOT, env=env, check=True, timeout=300)
+        # Suggestions flagged as thin strips and Step 2's gray picture: the whole plugin on a synthetic recording, never shown.
+        subprocess.run([java, "-Dapple.awt.UIElement=true", "-Dfile.encoding=UTF-8", "-cp", os.pathsep.join(str(jar) for jar in jars), "groovy.ui.GroovyMain", "tests/test_suggestion_views.groovy"], cwd=ROOT, env=env, check=True, timeout=300)
+        # Joining the pieces of a cell and loading outlines from a file: each a person's change, one Undo step; never shown.
+        subprocess.run([java, "-Dapple.awt.UIElement=true", "-Dfile.encoding=UTF-8", "-cp", os.pathsep.join(str(jar) for jar in jars), "groovy.ui.GroovyMain", "tests/test_join_and_load.groovy"], cwd=ROOT, env=env, check=True, timeout=300)
+        # Ionomycin spots in Step 2: the button, the Show switch, the counts, the order of Check one by one, what is saved and how
+        # the spots end blind choosing; never shown.
+        subprocess.run([java, "-Dapple.awt.UIElement=true", "-Dfile.encoding=UTF-8", "-cp", os.pathsep.join(str(jar) for jar in jars), "groovy.ui.GroovyMain", "tests/test_spots_window.groovy"], cwd=ROOT, env=env, check=True, timeout=300)
         # The Step 4 window's flags and review marks: built, laid out and painted, never shown.
         subprocess.run([java, "-Dapple.awt.UIElement=true", "-Dfile.encoding=UTF-8", "-cp", os.pathsep.join(str(jar) for jar in jars), "groovy.ui.GroovyMain", "tests/test_analysis_review_gui.groovy"], cwd=ROOT, env=env, check=True, timeout=120)
 

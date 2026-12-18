@@ -25,6 +25,8 @@ List<String> ALL_PARTS = ['replay', '1', '2', '3', '4', '5', 'double', 'sameid',
                           'calibration', 'closemeasure', 'claim', 'reopenmsg', 'cancelids', 'zip', 'emptysecond', 'response', 'workclose', 'noside',
                           'unknownzip', 'claimsame', 'calibchange', 'dupname', 'singular']
 List<String> parts = System.getProperty('calcium.test.parts') ? System.getProperty('calcium.test.parts').split(',')*.trim() : ALL_PARTS
+// A registry row as [its columns up to Selection_basis, its last five: how the cell was chosen and whether a person checked it]
+def basis = { String line -> List f = line.split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/, -1) as List; [f.take(f.size() - 5).join(','), f.takeRight(5).join(',')] }
 String CLOSED = 'The recording is closed in Fiji. Open it again to go on.'
 String NAME = 'Ca²⁺ Imaging (Wang Lab)'
 String KEEP_ONLY_IF = 'Keep outlines only if this recording shows the same cells in the same place. Kept outlines are recorded as carried over, never as chosen blind.'
@@ -117,8 +119,10 @@ def contentOf = { File f ->
     if (!f.name.endsWith('.zip')) return f.bytes.encodeHex().toString()
     def zip = new ZipFile(f); try { zip.entries().toList().collect { it.name + '=' + zip.getInputStream(it).bytes.encodeHex() }.join(';') } finally { zip.close() }
 }
-// what a results folder holds, with when each file was written: a refused action must leave every file as it was
-def filesOf = { File dir -> dir.isDirectory() ? dir.listFiles().findAll { it.isFile() }.sort { it.name }.collectEntries { [it.name, it.lastModified() + ':' + contentOf(it).hashCode() + ':' + it.length()] } : [:] }
+// what a results folder holds, with when each file was written: a refused action must leave every file as it was. The cells in
+// progress (<recording>_cells_in_progress.*) are left out: the window writes them, by design, at most every 5 seconds after the
+// cells change, so on a busy computer they can change between two looks whatever is pressed.
+def filesOf = { File dir -> dir.isDirectory() ? dir.listFiles().findAll { it.isFile() && !it.name.contains('_cells_in_progress') }.sort { it.name }.collectEntries { [it.name, it.lastModified() + ':' + contentOf(it).hashCode() + ':' + it.length()] } : [:] }
 def changedFiles = { Map before, Map after -> (before.keySet() + after.keySet()).findAll { before[it] != after[it] }.sort() }
 def outlinesNow = { -> List out = []; onUI { out = (0..<manager.count).collect { RoiEncoder.saveAsByteArray(manager.getRoi(it)).encodeHex().toString() } }; out }
 def closeWindow = { hooks -> onUI { hooks.detectionProgress.close(); hooks.frame.dispose(); hooks.steps.colourPic.close() } }
@@ -186,7 +190,7 @@ try {
             assert recordB.contains('Carried over: the outlines of 3 of the 5 cells were carried over from A.tif. They were not chosen on this recording and are never counted as chosen blind. Step 4 gives % responding for them separately.')
             assert recordB.contains('Cell selection basis: Before the response, blind (frames 1-10); 3 of the 5 outlines carried over from A.tif.')
             List registry = text(b.hooks.outDir, '_roi_registry.csv').readLines().drop(1)
-            assert registry.size() == 5 && registry.take(3).every { it.endsWith(',Carried over from A.tif') } && registry.drop(3).every { it.endsWith(',"Before the response, blind (frames 1-10)"') } : registry
+            assert registry.size() == 5 && registry.take(3).every { basis(it)[0].endsWith(',Carried over from A.tif') && basis(it)[1] == 'carried over,,false,,' } && registry.drop(3).every { basis(it)[0].endsWith(',"Before the response, blind (frames 1-10)"') && basis(it)[1] == 'drawn by hand,,true,drawn,' } : registry
             // what Step 4 is handed: the basis names them, no carried-over cell is chosen blind, and they are a group of their own
             Map handed = b.hooks.analysisMeasurement()
             assert handed.selectionBasis == 'Before the response, blind (frames 1-10); 3 of the 5 outlines carried over from A.tif'
@@ -361,7 +365,7 @@ try {
         assert recordK.contains('Outlines carried over: 4 outlines from other recordings were in the ROI Manager when this recording was chosen and were kept for it.') : recordK
         assert recordK.contains('Carried over: the outlines of 4 of the 5 cells were carried over from other recordings.') && !recordK.contains('Chosen blind or later') && !new File(k.hooks.outDir, 'K_cells_chosen_blind_or_after_response.csv').exists()
         List registryK = text(k.hooks.outDir, '_roi_registry.csv').readLines().drop(1)
-        assert registryK.count { it.endsWith(',Carried over from G.tif') } == 2 && registryK.count { it.endsWith(',Carried over from H.tif') } == 2 : registryK
+        assert registryK.count { basis(it)[0].endsWith(',Carried over from G.tif') } == 2 && registryK.count { basis(it)[0].endsWith(',Carried over from H.tif') } == 2 : registryK
         Map handedK = k.hooks.analysisMeasurement(); assert handedK.chosenBlind == null && handedK.carriedOver.size() == 4
         Map percentK = percentRows(handedK)
         assert percentK.rows == [all: 'All cells:5', carried: 'Carried over:4', quiet: 'Quiet enough to detect a 30 % rise:5'] : percentK.rows
@@ -516,7 +520,7 @@ try {
         assert record.contains('Cell selection basis: Before the response, blind (frames 1-10); 2 of the 3 outlines drawn before the plugin started.')
         assert chosenList(h.hooks.outDir) == ['drawn on this recording before the plugin started'] * 2 + ['blind (frames 1-10)']
         List registry = text(h.hooks.outDir, '_roi_registry.csv').readLines().drop(1)
-        assert registry.take(2).every { it.endsWith(',Drawn on this recording before the plugin started') } && registry[2].endsWith(',"Before the response, blind (frames 1-10)"') : registry
+        assert registry.take(2).every { basis(it)[0].endsWith(',Drawn on this recording before the plugin started') && basis(it)[1] == 'drawn before the plugin started,,false,,' } && basis(registry[2])[0].endsWith(',"Before the response, blind (frames 1-10)"') && basis(registry[2])[1] == 'drawn by hand,,true,drawn,' : registry
         Map handed = h.hooks.analysisMeasurement()
         assert handed.chosenBlind.values().count { it == true } == 1 && handed.carriedOver.size() == 2
         assert percentRows(handed).rows.subMap(['all', 'blind', 'later', 'carried']) == [all: 'All cells:3', blind: 'Chosen blind:1', later: 'Added after the response was shown:0', carried: 'Carried over:2']

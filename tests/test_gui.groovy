@@ -38,7 +38,8 @@ def answerStep1 = { String preselected, Closure... acts ->
     def answer = 'not answered'
     def asking = Thread.start { answer = Start.ask([movie, disk], preselected, 'default folder', disk) }
     def dialog = null
-    long limit = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+    // The first window of a new Java process. A Windows test machine had not shown it within 5 s on 18 Dec 2026, with no error; the wait ends as soon as it shows.
+    long limit = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
     while (dialog == null && System.nanoTime() < limit) { Thread.sleep(20); dialog = java.awt.Window.getWindows().find { it instanceof JDialog && it.visible && it.modal } }
     assert dialog != null : 'Step 1 dialog did not open'
     acts.each { act -> SwingUtilities.invokeAndWait { act(everything(dialog)) }; SwingUtilities.invokeAndWait { } } // the second call lets queued choosers run

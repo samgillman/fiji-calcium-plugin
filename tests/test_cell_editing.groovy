@@ -1,4 +1,5 @@
 // Exercise the real Step 2 controls and canvas listeners against a native ROI Manager.
+import java.awt.event.KeyEvent as K
 import ij.*
 import ij.gui.*
 import ij.plugin.frame.RoiManager
@@ -49,7 +50,7 @@ try {
         def binding = new Binding(imp:picture,steps:steps,look:false,rm:manager,testGui:true,outDir:new File('build/results/cells').absoluteFile)
         ui = new GroovyShell(loader,binding).evaluate(imports + construction.replace('frame.setAlwaysOnTop(true)','frame.setAlwaysOnTop(false)') +
             '\nhiddenKinds.add("background")\n' + logic + listeners +
-            '\nreturn [frame:frame, progress:detectionProgress, proposals:proposals, refresh:refresh, click:clickCellAt, remove:removeBtn, undo:undoBtn, mode:removeMode, hint:editHint, hidden:hiddenKinds, edge:edgeBox, add:addBtn, oval:ovalBtn, free:freeBtn, acceptAll:acceptAll, edits:cellEdits, status:status]')
+            '\nreturn [frame:frame, progress:detectionProgress, proposals:proposals, refresh:refresh, click:clickCellAt, remove:removeBtn, undo:undoBtn, mode:removeMode, hint:editHint, hidden:hiddenKinds, edge:edgeBox, add:addBtn, oval:ovalBtn, free:freeBtn, acceptAll:acceptAll, acceptUnsure:acceptUnsure, accept:acceptAllBtn, nextLine:nextLine, edits:cellEdits, status:status, check:checkBtn, stop:stopCheckBtn, walkRows:walkRows, walk:{ -> walk }, walkKeys:walkKeys, walkLine:walkLine, states:chosenHow]')
         def installed = picture.getCanvas().getMouseListeners().findAll { !originalMouseListeners.contains(it) }
         assert installed.size() == 1
         pluginMouse = installed.first()
@@ -99,7 +100,12 @@ try {
     click(135,135)
     onUI {
         assert counts() == 4
-        assert picture.getOverlay().toArray().count { it.strokeColor == Color.white } == 4
+        // The suggestion a person clicked is white. The three outlines put into the ROI Manager without being drawn on this
+        // picture were looked at by nobody here: yellow, not yet checked.
+        def notChecked = loader.loadClass('CalciumCellAppearance').UNCHECKED
+        assert picture.getOverlay().toArray().count { it.strokeColor == Color.white } == 1
+        assert picture.getOverlay().toArray().count { it.strokeColor == notChecked } == 3
+        assert ui.status.text.contains('Cells chosen: 4</b>') && ui.status.text.contains('(3 not yet checked)') : ui.status.text
         ui.undo.doClick(); assert counts() == 3
         assert ui.acceptAll() == 1 && counts() == 4
         ui.undo.doClick(); assert counts() == 3
@@ -134,8 +140,9 @@ try {
 
     onUI {
         manager.reset()
-        cells.each { manager.addRoi(it) }
-        manager.addRoi(new Roi(10,60,20,20)) // excluded edge cell remains dashed
+        // drawn on the picture and added with the ROI Manager's own Add, as a person does: these are the person's cells (white)
+        (cells + [new Roi(10,60,20,20)]).each { picture.setRoi((Roi) it.clone()); manager.addRoi(picture.getRoi()) } // the last one: excluded edge cell remains dashed
+        picture.deleteRoi()
         ui.proposals.clear(); manager.deselect(); ui.refresh(true)
         def overlay = picture.getOverlay().toArray()
         assert overlay.size() == 8
@@ -164,6 +171,79 @@ try {
         assert picture.getOverlay().get(3).strokeWidth > overlay[3].strokeWidth : 'Adding to the same selection did not refresh its highlight'
     }
     println 'PASS: black/white rendered outlines over green/magenta/yellow, edge dashes, selected highlight, original geometry and pixels preserved'
+
+    // "Accept unsure too": once no likely outline is left, the same button takes every unsure outline still on offer, as one
+    // change that Undo takes back. Not taken: very bright ones, unsure ones at the edge (the box is ticked), and an unsure one
+    // that overlaps an accepted cell.
+    onUI {
+        manager.reset(); manager.deselect(); ui.mode.selected = false; ui.edge.selected = true
+        def suggestion = { int x, int y, int grade -> def r = new OvalRoi(x, y, 24, 24); [roi:r, cx:x + 12, cy:y + 12, grade:grade, edge:r.bounds.x < 40, ev:[grade,450,0,0,1,0,0,0] as double[]] }
+        ui.proposals.clear()
+        ui.proposals.addAll([suggestion(60,20,1), suggestion(100,20,1),      // likely
+            suggestion(60,60,2), suggestion(100,60,2), suggestion(140,60,2),   // unsure, on offer
+            suggestion(10,100,2),                                              // unsure, at the edge: not shown, not taken
+            suggestion(64,24,2),                                               // unsure, on a likely outline: not on offer once that one is a cell
+            suggestion(180,100,3)])                                            // very bright: never taken in one go
+        ui.refresh(true)
+        assert ui.accept.text == 'Accept likely (2)' && ui.accept.enabled && ui.nextLine.text.contains('Accept likely (2)')
+        assert ui.acceptAll() == 2 && counts() == 2
+        // the same button, now for the unsure ones; it is offered, not asked for: never the blue button
+        assert ui.accept.text == 'Accept unsure too (3)' && ui.accept.enabled && !ui.accept.getUI().primary : ui.accept.text
+        // cells accepted together have not been looked at one by one: the next step names the walk (2 cells + 3 unsure + 1 very bright outline)
+        assert ui.accept.toolTipText.contains('unsure') && ui.nextLine.text.contains('Check one by one (6)') && ui.nextLine.text.contains('Accept unsure too (3)') : ui.nextLine.text
+        assert ui.status.text.contains('Cells chosen: 2</b>') && ui.status.text.contains('(2 not yet checked)') : ui.status.text
+        assert ui.status.text.contains('3 unsure') && ui.status.text.contains('1 very bright')
+        assert ui.acceptUnsure() == 3 && counts() == 5
+        assert (0..<5).collect { manager.getRoi(it).bounds.y }.sort() == [20, 20, 60, 60, 60] : 'likely and unsure outlines only: neither the edge one, the overlapping one nor the very bright one'
+        assert ui.accept.text == 'Accept likely (0)' && !ui.accept.enabled && ui.status.text.contains('0 unsure') && ui.status.text.contains('1 very bright')
+        // one Undo takes the unsure ones back, the next one the likely ones
+        ui.undo.doClick(); assert counts() == 2 && ui.accept.text == 'Accept unsure too (3)'
+        ui.undo.doClick(); assert counts() == 0 && ui.accept.text == 'Accept likely (2)'
+        // with the edge box unticked the unsure outline at the edge is offered and taken too
+        ui.edge.selected = false; ui.refresh(true)
+        assert ui.acceptAll() == 2 && ui.accept.text == 'Accept unsure too (4)' && ui.acceptUnsure() == 4 && counts() == 6
+        ui.undo.doClick(); ui.undo.doClick(); ui.edge.selected = true; ui.proposals.clear(); ui.refresh(true)
+        // nothing likely to begin with: the unsure ones can still be taken
+        ui.proposals.addAll([suggestion(60,60,2), suggestion(100,60,2)]); ui.refresh(true)
+        assert ui.accept.text == 'Accept unsure too (2)' && ui.accept.enabled && ui.acceptUnsure() == 2 && counts() == 2
+    }
+    println 'PASS: Accept unsure too takes the unsure outlines on offer in one undoable change; edge, overlapping and very bright ones stay out'
+
+    // Check one by one on the real picture window: the outline asked about is shown enlarged in the middle; the keys are taken
+    // before Fiji sees them, from the picture and from the plugin window, and from the picture no key at all reaches Fiji.
+    onUI {
+        def canvas = picture.getCanvas()
+        def press = { java.awt.Component at, int code, char c = K.CHAR_UNDEFINED -> ui.walkKeys.dispatchKeyEvent(new K(at, K.KEY_PRESSED, System.currentTimeMillis(), 0, code, c)) }
+        def lift = { java.awt.Component at, int code -> ui.walkKeys.dispatchKeyEvent(new K(at, K.KEY_RELEASED, System.currentTimeMillis(), 0, code, K.CHAR_UNDEFINED)) }
+        assert counts() == 2 && ui.check.text == 'Check one by one (2)' && ui.check.enabled : ui.check.text
+        def whole = new java.awt.Rectangle(canvas.getSrcRect()); double zoom = canvas.getMagnification()
+        assert !press(canvas, K.VK_K) : 'Outside the walk no key is taken'
+        ui.check.doClick()
+        assert ui.walk() != null && ui.walkRows.visible && !ui.check.parent.visible
+        def first = ui.walk().shape.bounds, view = canvas.getSrcRect()
+        assert view.width < whole.width && view.width >= 160 && view.contains(first) : 'The view is enlarged around the outline: ' + view
+        assert Math.abs(view.getCenterX() - first.getCenterX()) <= Math.max(2d, view.width / 2d - first.getCenterX()) + 1 : 'The outline sits in the middle, as far as the picture\'s border allows'
+        assert canvas.getMagnification() > zoom
+        // keys that would add, move or delete outlines in Fiji do nothing here
+        int before = counts(); def boundsBefore = (0..<before).collect { manager.getRoi(it).bounds }
+        [[K.VK_T, 't' as char], [K.VK_LEFT, K.CHAR_UNDEFINED], [K.VK_RIGHT, K.CHAR_UNDEFINED], [K.VK_UP, K.CHAR_UNDEFINED], [K.VK_DOWN, K.CHAR_UNDEFINED], [K.VK_BACK_SPACE, K.CHAR_UNDEFINED], [K.VK_DELETE, K.CHAR_UNDEFINED]].each { pair ->
+            assert press(canvas, pair[0] as int, pair[1] as char) && lift(canvas, pair[0] as int) : 'A key from the picture reached Fiji during the walk'
+        }
+        assert ui.walkKeys.dispatchKeyEvent(new K(canvas, K.KEY_TYPED, System.currentTimeMillis(), 0, K.VK_UNDEFINED, 't' as char))
+        assert counts() == before && (0..<before).collect { manager.getRoi(it).bounds } == boundsBefore && ui.walk().shape.bounds == first
+        // from the plugin window: the walk's keys are taken, other keys and typing into a text field are left alone
+        assert !press(ui.frame, K.VK_T, 't' as char) && !press(new JTextField(), K.VK_K, 'k' as char) && !press(new JButton(), K.VK_K, 'k' as char) : 'Keys of another window are not the walk\'s'
+        assert !ui.walkKeys.dispatchKeyEvent(new K(ui.frame, K.KEY_PRESSED, System.currentTimeMillis(), K.META_DOWN_MASK, K.VK_K, 'k' as char)) : 'A shortcut stays a shortcut'
+        assert press(ui.check, K.VK_K, 'k' as char) && lift(ui.check, K.VK_K) : 'K from the plugin window keeps the outline'
+        assert ui.states.values().count { it.checked == true && it.checkedHow == 'kept one by one' } == 1 && ui.walk() != null
+        def second = ui.walk().shape.bounds
+        assert second != first && canvas.getSrcRect().contains(second) : 'The view follows the next outline'
+        assert press(canvas, K.VK_H) && picture.getOverlay().size() == 0 && lift(canvas, K.VK_H) && picture.getOverlay().size() > 0 : 'H held down shows the picture without outlines'
+        assert press(canvas, K.VK_ESCAPE)
+        assert ui.walk() == null && !ui.walkRows.visible && ui.check.parent.visible && canvas.getSrcRect() == whole && Math.abs(canvas.getMagnification() - zoom) < 1e-9 : 'Stopping gives the picture its view back'
+        assert !press(canvas, K.VK_K) && counts() == before
+    }
+    println 'PASS: Check one by one enlarges the outline asked about, takes its keys before Fiji from the picture and the plugin window, lets no key through from the picture, and restores the view'
 } catch (Throwable failure) {
     failure.printStackTrace()
     System.exit(1)

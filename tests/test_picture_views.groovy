@@ -67,9 +67,9 @@ try {
         assert hooks.sensBox.visible && !hooks.respondsLegend.visible && hooks.trace.vals == null && hooks.trace.caption.contains('hidden')
         assert !hooks.trace.visible : 'No empty frame for a trace that is not shown'
         // the picture choice is one joined switch with plain names; the four actions are always there, gray when they cannot be pressed
-        assert [hooks.viewAllBtn, hooks.viewBaselineBtn, hooks.viewResponseBtn]*.text == ['All frames', 'Before response', 'Response'] && [hooks.viewAllBtn, hooks.viewBaselineBtn, hooks.viewResponseBtn].every { it.parent.is(hooks.viewSwitch) }
+        assert [hooks.viewAllBtn, hooks.viewBaselineBtn, hooks.viewGrayBtn, hooks.viewResponseBtn]*.text == ['All frames', 'Before response', 'Gray', 'Response'] && [hooks.viewAllBtn, hooks.viewBaselineBtn, hooks.viewGrayBtn, hooks.viewResponseBtn].every { it.parent.is(hooks.viewSwitch) }
         assert [hooks.suggestBtn, hooks.acceptAllBtn, hooks.addRespondersBtn, hooks.continueBtn].every { it.visible } && !hooks.acceptAllBtn.enabled && hooks.suggestBtn.getUI().primary
-        assert hooks.recordingName.whole == 'views.tif' && hooks.showSwitches.keySet() == ['cells', 'g0', 'g1', 'g2', 'background', 'g3'] as Set
+        assert hooks.recordingName.whole == 'views.tif' && hooks.showSwitches.keySet() == ['cells', 'unchecked', 'g0', 'g1', 'g2', 'background', 'g3', 'strip', 'refused', 'spots'] as Set
         // hovering over a cell shows what it is, but no trace
         hooks.rm.addRoi(new OvalRoi(16, 22, 16, 16)); hooks.refresh(true)
         assert hooks.hoverAt(24, 30).contains('Your cell 1') && hooks.trace.vals == null && !hooks.responseSeen() : 'No trace while choosing blind'
@@ -82,15 +82,15 @@ try {
         // the legend switches kinds off and on: a click hides or shows one kind, a double-click shows only that kind
         int drawnAll = picture.getOverlay().size()
         hooks.legendClicked('cells', false); int withoutCells = picture.getOverlay().size()
-        assert withoutCells < drawnAll && hooks.hiddenKinds == ['cells'] as Set : 'Your cells can be hidden'
+        assert withoutCells < drawnAll && hooks.hiddenKinds == ['cells', 'refused'] as Set : 'Your cells can be hidden (outlines looked at and refused are off unless asked for)'
         assert !hooks.showSwitches.cells.part.on && hooks.showSwitches.background.part.on && hooks.hiddenLine.text.contains('Hidden on the picture now: your cells.') && !hooks.nextLine.text.contains('Hidden') : 'The switch shows what is hidden, and a line under the switches says so'
         hooks.showSwitches.cells.part.clicked(false)   // a click on the switch itself
-        assert picture.getOverlay().size() == drawnAll && hooks.hiddenKinds.isEmpty() && hooks.showSwitches.cells.part.on
+        assert picture.getOverlay().size() == drawnAll && hooks.hiddenKinds == ['refused'] as Set && hooks.showSwitches.cells.part.on && !hooks.showSwitches.refused.part.on
         assert !hooks.hiddenLine.text.contains('Hidden') && hooks.hiddenLine.preferredSize.height == 0 : 'With everything shown that line takes no room'
         hooks.legendClicked('background', false); hooks.legendClicked('background', true)
-        assert hooks.hiddenKinds == ['cells', 'g0', 'g1', 'g2', 'g3'] as Set && picture.getOverlay().size() <= withoutCells : 'Double-click: only the background'
+        assert hooks.hiddenKinds == ['cells', 'unchecked', 'g0', 'g1', 'g2', 'g3', 'strip', 'refused', 'spots'] as Set && picture.getOverlay().size() <= withoutCells : 'Double-click: only the background'
         hooks.legendClicked('background', false); hooks.legendClicked('background', true)
-        assert hooks.hiddenKinds.isEmpty() && picture.getOverlay().size() == drawnAll : 'Double-click again: everything'
+        assert hooks.hiddenKinds == ['refused'] as Set && picture.getOverlay().size() == drawnAll : 'Double-click again: everything'
         // grades: shape, size and brightness only; never "responds", whatever the rise
         double[] ev = steps.grade(new OvalRoi(4, 22, 40, 16)); assert ev[0] != 0d && ev[5] == 0d && ev[6] == 0d
         assert steps.grade(new OvalRoi(4, 22, 40, 16), false)[5] > 1d : 'With the response the same outline does rise'

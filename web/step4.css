@@ -77,6 +77,8 @@ select { border: 1px solid #C5CED8; border-radius: var(--radius); height: var(--
 .tile.big { flex: 1 1 100%; flex-wrap: wrap; padding: 5px 11px; box-shadow: var(--shadow-1); } .tile.big b { font-size: 21px; line-height: 1.15; color: var(--blue); } .tile.big span { line-height: 1.35; }
 /* under the leading figure: the same percentage for parts of the cells, one line each */
 .tile.big .tile-line { flex: 1 1 100%; }
+.tile.big .tile-line.fading-on { color: var(--warn); font-weight: 600; }
+.tile.big .tile-line.first-pass { color: var(--warn); font-weight: 600; }
 /* the switch that leaves the cells below zero out of the percentages; and the same tally as a table on its tab */
 .tiles .check { align-items: center; min-height: var(--control-h); font-size: 13px; } .tiles .check input { margin: 0; }
 .tally-box { flex: none; overflow-x: auto; background: #fff; border: 1px solid var(--gray-100); border-radius: var(--radius); box-shadow: var(--shadow-1); }

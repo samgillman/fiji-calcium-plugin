@@ -481,6 +481,16 @@ const assert = require('assert/strict');
     assert.match(await text('#tile-responding'), new RegExp('Capsaicin: ' + allRow.without[0] + ' of ' + allRow.without[1] + ' evaluable cells · 1 below zero left out'));
     assert.equal(await page.locator('#tile-responding > b').textContent(), (100 * allRow.without[0] / allRow.without[1]).toFixed(1) + '%');
     await page.uncheck('#below-zero'); assert.equal(await text('#tile-responding'), counted);
+    // Cells nobody checked one by one: the tile says first pass, and the figures stay as they were.
+    await page.evaluate(() => { window.calciumStep4.S.results.tally.firstPass = { notChecked: 2, measured: 3 }; });
+    await page.check('#below-zero'); await page.uncheck('#below-zero');
+    assert.equal(await page.locator('#tile-responding .tile-line.first-pass').textContent(), 'first pass: 2 of 3 cells not checked by a person');
+    assert.equal(await page.locator('#tile-responding > b').textContent(), '66.7%', 'the first-pass line changes no figure');
+    await page.evaluate(() => { window.calciumStep4.S.results.tally.firstPass = { notChecked: 0, measured: 3 }; });
+    await page.check('#below-zero'); await page.uncheck('#below-zero');
+    assert.equal(await page.locator('#tile-responding .first-pass').count(), 0, 'every cell checked: no first-pass line');
+    await page.evaluate(() => { delete window.calciumStep4.S.results.tally.firstPass; });
+    await page.check('#below-zero'); await page.uncheck('#below-zero'); assert.equal(await text('#tile-responding'), counted);
     // The rule line says what is applied: samples in a row, also for a length typed in seconds.
     assert.match(await text('#rule-summary-0'), /for 2 samples in a row$/);
     assert.deepEqual(await page.evaluate(() => { const f = window.calciumStep4.samplesFor, at = (step) => Array.from({ length: 20 }, (_, i) => i * step); return [f(1, at(1)), f(1, at(0.999946296215057)), f(1, at(0.5)), f(1, at(0.19999999999999996)), f(0.4, at(0.5)), f(1, null), f(0, at(1))]; }), [2, 3, 3, 6, 2, null, null]);
@@ -2697,6 +2707,30 @@ const assert = require('assert/strict');
     await page.evaluate(() => { document.getElementById('protocol-details').open = true; }); await page.check('#automatic-marks'); await synced(); await runNow();
     assert.deepEqual(await page.evaluate(() => { const r = window.calciumStep4.S.results; return [r.appliedDraft.values.automatic_marks, Object.keys(r.review.marks).length, /^Complete\. /.test(window.calciumStep4.S.state.message)]; }), [true, 0, true], 'the option on, no mark made');
     assert.equal(await text('#status'), 'Done.', 'no automatic mark: "Done.", not the finish message');
+
+    // ---------------------------------------------------------------- correction for fading
+    // Under More settings, off as the page opens. Ticking it is a change of the settings that Fiji keeps by the method's name. The
+    // fixture has 6 cells, so the page refuses it while it is ticked, in words that say what to do, and no run can be started. The
+    // result tile says "Corrected for fading" for an analysis that was run with it, and only for that one.
+    const fadingBox = () => page.evaluate(() => { const box = document.getElementById('fading-correction'), label = box.closest('label');
+      return [!!box.closest('#protocol-details'), label.textContent.trim(), box.checked, !!document.querySelector('#tile-responding .fading-on')]; });
+    assert.deepEqual(await fadingBox(), [true, 'Correct for fading (provisional)', false, false], 'the option under More settings, off, and nothing about it on the tile');
+    assert.ok(!('fading_correction' in await keptValues()), 'off: no key in the draft Fiji keeps');
+    await page.evaluate(() => { document.getElementById('protocol-details').open = true; }); await page.check('#fading-correction'); await synced();
+    await page.waitForFunction(() => window.calciumStep4.S.state.settingsPending === true);
+    assert.equal((await keptValues()).fading_correction, 'typical_fade_scaled_per_cell', 'on: Fiji keeps the method by name');
+    const shownBefore = await page.evaluate(() => window.calciumStep4.S.results.folder);
+    await page.waitForFunction(() => /"Correct for fading \(provisional\)" needs at least 20 cells to find the typical fade; this recording has 6\. Untick it\./.test(document.getElementById('validation').textContent), null, { timeout: 15000 });
+    assert.deepEqual(await page.evaluate(() => { const S = window.calciumStep4.S; return [S.results.folder, !!S.state.busy, document.getElementById('analyze').disabled, document.getElementById('validation').getBoundingClientRect().height > 0, !!document.querySelector('#tile-responding .fading-on')]; }),
+      [shownBefore, false, true, true, false], 'refused while it is ticked: the reason is shown with the timing, no run can be started, and the analysis shown is the earlier one, which was not corrected');
+    const redrawTiles = () => page.evaluate(() => document.getElementById('below-zero').dispatchEvent(new Event('change')));
+    await page.evaluate(() => { window.calciumStep4.S.results.appliedDraft.values.fading_correction = 'typical_fade_scaled_per_cell'; }); await redrawTiles();
+    assert.deepEqual(await page.evaluate(() => { const note = document.querySelector('#tile-responding .fading-on'); return [note.textContent.trim(), /fading_correction\.csv/.test(note.title), getComputedStyle(note).fontWeight]; }),
+      ['Corrected for fading (provisional)', true, '600'], 'an analysis run with it says so on the result tile');
+    await page.evaluate(() => { delete window.calciumStep4.S.results.appliedDraft.values.fading_correction; }); await redrawTiles();
+    await page.evaluate(() => { document.getElementById('protocol-details').open = true; }); await page.uncheck('#fading-correction'); await synced();
+    await page.waitForFunction(() => window.calciumStep4.S.state.settingsPending === false);
+    assert.deepEqual(['fading_correction' in await keptValues(), (await fadingBox())[3]], [false, false], 'off again: no key, no note');
     // Why no automatic mark was made stays on the status line: the finish message is shown when it says so.
     assert.deepEqual(await page.evaluate(() => { const S = window.calciumStep4.S, kept = S.state.message, why = ' No automatic mark was made: the checks could not be saved.';
       S.state.message = kept + why; const told = window.calciumStep4.saidNow(); S.state.message = kept; const plain = window.calciumStep4.saidNow();

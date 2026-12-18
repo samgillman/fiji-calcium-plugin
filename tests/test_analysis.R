@@ -210,3 +210,76 @@ legacy_record <- read_manifest(file.path(root,'out'))
 stopifnot(legacy_record[['sd_estimator']]=='sample_sd',legacy_record[['protocol_engine_version']]=='legacy-1',legacy_record[['noise_rule']]=='Noise is the sample SD of the local prestimulus baseline.',
   !any(added%in%names(calls)))
 cat('PASS: sample_sd keeps the 2.0.0 table; whole-trace noise appends its three columns and changes only what the threshold decides; the manifest names the estimator and the engine\'s sentence; mismatched settings or engine release are refused\n')
+
+# Optional correction for fading (runner.R, FADING_METHOD). The fixture is built so that every expected value follows from its
+# own construction, not from the engine: 24 cells that are B * (1 - a * D(t)), D the fade of a line falling by 40 %, with a
+# spread evenly around 1, so the typical cell (the median) is the cell with a = 1. One cell with the smallest fade rises by
+# 50 % for frames 21-30; one with the largest fade rises by 11.5 % for frames 41-50, which the fall hides as measured.
+# Corrected, every cell must be flat at its B, with the two rises on top.
+fn <- 60L; ftime <- (0:(fn-1))/2
+line <- 1 - 0.4*(0:(fn-1))/(fn-1); fade <- 1 - line/mean(line[1:5])
+fa <- seq(0.54, 1.46, length.out=24); fb <- 20 + 3*(1:24)
+strong <- as.numeric(seq_len(fn)%in%21:30)*0.5; weak <- as.numeric(seq_len(fn)%in%41:50)*0.115
+fx <- data.frame(Frame=1:fn)
+for (j in 1:24) fx[[sprintf('Cell%03d', j)]] <- fb[j]*(1 - fa[j]*fade)*(1 + (if (j==1) strong else if (j==24) weak else 0))
+fx$Cell025 <- 0                                     # no F0: left as measured, excluded by the normalization as before
+frel <- sapply(1:24, function(j) fx[[j+1]]/mean(fx[[j+1]][1:5]))
+stopifnot(max(abs(apply(frel, 1, median) - (1 - fade))) < 1e-12)   # the fixture's own check: the median is the cell with a = 1
+write.csv(fx, file.path(root,'fading.csv'), row.names=FALSE, na='')
+fs <- s; fs['stimulus_start'] <- '10'; fs['stimulus_end'] <- '29.5'
+write.table(data.frame(names(fs),unname(fs)), file.path(root,'fading-off.tsv'), sep='\t', row.names=FALSE, col.names=FALSE, quote=FALSE)
+fon <- c(fs, fading_correction='typical_fade_scaled_per_cell')
+write.table(data.frame(names(fon),unname(fon)), file.path(root,'fading-on.tsv'), sep='\t', row.names=FALSE, col.names=FALSE, quote=FALSE)
+stopifnot(run_adapter(file.path(root,'fading.csv'), file.path(root,'fading-off.tsv'), 'fading-off')==0,
+  run_adapter(file.path(root,'fading.csv'), file.path(root,'fading-on.tsv'), 'fading-on')==0)
+# Off: no file of the correction, no line in the record, and the traces are the measured ones.
+off_dir <- file.path(root,'fading-off'); on_dir <- file.path(root,'fading-on')
+stopifnot(!any(grepl('^fading', list.files(off_dir))), !any(grepl('^fading', names(read_manifest(off_dir)))))
+off_y <- read.csv(file.path(off_dir,'normalized_traces.csv'), check.names=FALSE)
+stopifnot(max(abs(off_y$Cell012 - (fx$Cell012/mean(fx$Cell012[1:5]) - 1))) < 1e-12)
+off_calls <- read.csv(file.path(off_dir,'responder_calls.csv'), check.names=FALSE)
+stopifnot(off_calls$Status[off_calls$Cell=='Cell001']=='Responded', off_calls$Status[off_calls$Cell=='Cell024']=='Did not respond',
+  sum(off_calls$Status=='Responded')==1)
+# On: what was normalized, cell by cell.
+got <- read.csv(file.path(on_dir,'fading_corrected_fluorescence.csv'), check.names=FALSE)
+for (j in 1:24) {
+  expected <- fb[j]*(1 + (if (j==1) strong else if (j==24) weak else 0))
+  stopifnot(max(abs(got[[sprintf('Cell%03d', j)]] - expected)) < 1e-8*fb[j])
+}
+stopifnot(all(got$Cell025==0), identical(names(got), names(fx)))
+per_cell <- read.csv(file.path(on_dir,'fading_correction.csv'), check.names=FALSE, na.strings='')
+stopifnot(identical(per_cell$Cell, names(fx)[-1]), all(per_cell$Status[1:24]=='Corrected'), per_cell$Status[25]=='Not corrected',
+  per_cell$Reason[25]=='F0 is not above zero', max(abs(per_cell$Fade_relative_to_typical[1:24] - fa)) < 1e-8,
+  max(abs(per_cell$Fitted_fade_at_end_percent[1:24] - 100*fa*fade[fn])) < 1e-6, max(abs(per_cell$F0_measured[1:24] - fb)) < 1e-9)
+typical <- read.csv(file.path(on_dir,'fading_typical_cell.csv'), check.names=FALSE)
+stopifnot(max(abs(typical$Typical_cell - (1 - fade))) < 1e-12, max(abs(typical$Typical_curve - (1 - fade))) < 1e-12,
+  max(abs(typical$Typical_fade_percent - 100*fade)) < 1e-9, all(typical$Cells==24), all(diff(typical$Typical_curve) <= 0))
+on_y <- read.csv(file.path(on_dir,'normalized_traces.csv'), check.names=FALSE)
+stopifnot(max(abs(on_y$Cell001 - strong)) < 1e-8, max(abs(on_y$Cell024 - weak)) < 1e-8, max(abs(on_y$Cell012)) < 1e-8)
+on_calls <- read.csv(file.path(on_dir,'responder_calls.csv'), check.names=FALSE)
+stopifnot(setequal(on_calls$Cell[on_calls$Status=='Responded'], c('Cell001','Cell024')))
+on_record <- read_manifest(on_dir)
+stopifnot(on_record[['fading_correction']]=='typical_fade_scaled_per_cell', on_record[['fading_cells_used_for_typical']]=='24',
+  on_record[['fading_cells_corrected']]=='24', on_record[['fading_cells_not_corrected']]=='1',
+  abs(as.numeric(on_record[['fading_typical_fade_at_end_percent']]) - 100*fade[fn]) < 1e-3, grepl('Provisional', on_record[['fading_correction_method']]))
+# The measured input is not touched: the file the runner was given still holds the fixture.
+stopifnot(isTRUE(all.equal(read.csv(file.path(root,'fading.csv'), check.names=FALSE), fx, tolerance=1e-12, check.attributes=FALSE)))
+cat('PASS: fading correction: off leaves no trace of itself; on, cells built as B * (1 - a * typical fade) come out flat at B with their rises on top, a rise hidden by the fall is called, and the record names the method\n')
+
+# A response that most cells share is not fading: the typical cell rises, its curve can only stay flat, nothing is corrected.
+shared <- data.frame(Frame=1:fn)
+for (j in 1:24) shared[[sprintf('Cell%03d', j)]] <- fb[j]*(1 + 0.4*as.numeric(seq_len(fn) > 20))
+write.csv(shared, file.path(root,'fading-shared.csv'), row.names=FALSE, na='')
+stopifnot(run_adapter(file.path(root,'fading-shared.csv'), file.path(root,'fading-on.tsv'), 'fading-shared')==0)
+shared_cells <- read.csv(file.path(root,'fading-shared/fading_correction.csv'), check.names=FALSE, na.strings='')
+stopifnot(all(shared_cells$Status=='Not corrected'), all(shared_cells$Reason=='the typical cell fades by less than 2 %'),
+  isTRUE(all.equal(read.csv(file.path(root,'fading-shared/fading_corrected_fluorescence.csv'), check.names=FALSE), shared, tolerance=1e-12, check.attributes=FALSE)),
+  sum(read.csv(file.path(root,'fading-shared/responder_calls.csv'))$Status=='Responded')==24)
+# Too few cells for a typical cell, or a method the runner does not know: the run stops and writes no completion marker.
+write.csv(fx[c('Frame', sprintf('Cell%03d', 1:19))], file.path(root,'fading-few.csv'), row.names=FALSE, na='')
+unknown <- c(fs, fading_correction='something_else')
+write.table(data.frame(names(unknown),unname(unknown)), file.path(root,'fading-unknown.tsv'), sep='\t', row.names=FALSE, col.names=FALSE, quote=FALSE)
+stopifnot(run_adapter(file.path(root,'fading-few.csv'), file.path(root,'fading-on.tsv'), 'fading-few')!=0, !file.exists(file.path(root,'fading-few/COMPLETE')),
+  run_adapter(file.path(root,'fading.csv'), file.path(root,'fading-unknown.tsv'), 'fading-unknown')!=0, !file.exists(file.path(root,'fading-unknown/COMPLETE')),
+  run_adapter(file.path(root,'fading-few.csv'), file.path(root,'fading-off.tsv'), 'fading-few-off')==0)
+cat('PASS: fading correction: a response shared by the dish is left as measured; fewer than 20 usable cells or an unknown method stop the run\n')

@@ -1,5 +1,5 @@
 Ca²⁺ IMAGING (WANG LAB)
-A plugin for Fiji / ImageJ: calcium imaging, cells step by step.  Version 2026.12.14.3.
+A plugin for Fiji / ImageJ: calcium imaging, cells step by step.  Version 2026.12.17.1.
 
 STEP 4 — LOCAL SIMPLECA ANALYSIS
 After Measure and save, press Open analysis page. Step 4 opens as a page in your browser, served
@@ -297,6 +297,34 @@ and counted by the plugin.
               never carried over: with the option on, each new analysis marks the flagged responders
               again, so a mark you removed comes back at the next analysis. Manual marks carry over
               as before.
+  Fading      Correct for fading (provisional): a tick box under More settings on the page, in the
+              card Fading on the Protocol tab in the Fiji window, off at first. Off, the traces are
+              analysed as measured and nothing of the option is written anywhere. On, the fall in
+              brightness that the cells of the recording share is taken out of every cell before
+              F/F₀ is calculated, in three steps. The typical cell: at each frame the median over
+              the cells of F divided by its own F₀. The typical fade: the curve closest to that
+              median that never rises (so a response most cells share cannot be read as recovery),
+              scaled to 1 over the F₀ frames. Each cell: one number, how much of the typical fade it
+              shows, fitted over the whole trace so that a rise of some frames barely moves it;
+              the cell is then divided by 1 minus that number times the typical fade. A cell that
+              does not fade is left almost as it was.
+              Left as measured, with the reason in fading_correction.csv: every cell when the
+              typical cell fades by less than 2 %; a cell whose fitted fade passes 80 %; a cell
+              without F₀ above zero, with missing samples or without local background. With
+              fewer than 20 usable cells the analysis stops and says to untick the box.
+              The result tile then reads "Corrected for fading (provisional)", and the run folder
+              holds fading_correction.csv (per cell: corrected or not, its share of the typical
+              fade, the fitted fade at the end in percent), fading_typical_cell.csv (the typical
+              cell and its curve per frame) and fading_corrected_fluorescence.csv (what was
+              normalized). input_corrected_fluorescence.csv stays the measured table, and the
+              manifest names the method, typical_fade_scaled_per_cell.
+              What it is not. It is provisional: tried on the 16 recordings of 14 Dec 2026 only,
+              with no recording where the true answer is known. It removes the shared shape of
+              the fall, not every drift: a cell that drifts in its own way is then called in
+              either direction, and more so the longer the response window. End the response
+              window where the response is expected; a window to the end of a long recording is
+              not to be trusted with the correction on. Compare the two analyses of a recording,
+              with and without, before reporting a percentage.
   Option off  With it off, calls, counts and percentages are as in 2026.11.24.1. The call checks
               table gains the last column QC_flags, the flags of crosses the cell, and in Detail
               "also crosses the cell ..." or "crossing not checked: ..." where they apply. Save plots
@@ -327,11 +355,16 @@ from the raw file to a table of gray values per cell:
        - All frames: the average of all frames, which includes the frames after the stimulus.
        - All frames with the response in magenta: dim cells are then found only if they respond,
          which raises % responding. Use it for the size or timing of responses, not for % responding.
-     In Step 2, Picture switches between All frames, Before response (blind; it asks which frames)
-     and Response (the response in magenta). The line under the switch says which is on.
+     In Step 2, Picture switches between All frames, Before response (blind; it asks which frames),
+     Gray and Response (the response in magenta). Gray shows the same frames before the response in
+     gray on a square-root scale, from 0 to 24 gray levels times the brightness scale (3 times the
+     top of the green), so dim cells are drawn brighter than in green and bright cells that touch
+     keep their borders; anything brighter than that top is white. It stays blind and is a view
+     only: nothing that is measured, graded or saved changes, and Step 4 gets the picture in its
+     colours. Before response goes back to the colours. The line under the switch says which is on.
      The way cells were chosen is recorded with every measurement. "Before the response, blind" is recorded
-     only if nothing of the response (magenta, a trace, Step 4) was shown before the outlines were
-     final; outlines changed after that are recorded as not blind.
+     only if nothing of the response (magenta, a trace, Step 4) and no ionomycin spot was shown before
+     the outlines were final; outlines changed after that are recorded as not blind.
      "‹ Change recording" goes back to the first screen; "‹ Back" buttons move between steps.
   3. You choose the cells: draw around each one, or let it suggest outlines and click the real cells.
      For every cell it finds a background area right next to that cell and shows it in blue.
@@ -389,11 +422,80 @@ HOW TO USE IT
              thin cyan     likely a cell (not bright on average, brighter than its surroundings)
              grey dashes   unsure
              red           very bright: probably precipitate
+             violet        thin strip: no circle with a radius of 7 pixels fits inside (dash and dot)
          Move the mouse over an outline to read the measurements behind its grade and to see its
-         gray value over time. "Accept likely" takes every cyan outline at once; go
-         through them afterwards and remove the wrong ones.
-       - To draw: press Oval or Freehand, draw around a cell, then press "Add outline" (or t).
-         Drawing and clicking can be mixed freely.
+         gray value over time. "Accept likely" takes every cyan outline at once (never a violet
+         one); go through them afterwards and remove the wrong ones. When no cyan outline is left, the
+         same button reads "Accept unsure too (12)" with the number of grey dashed outlines
+         still offered. It asks once, then takes them all; Undo takes them all back. Use it
+         in a dense, bright dish where most dashed outlines are cells, and look through them
+         afterwards. Red and violet outlines are never taken in one go: click the ones that are cells.
+       - Cells taken with Accept likely or Accept unsure too are YELLOW: "not yet checked". Nobody
+         has looked at them one by one, and the saved tables say so (first pass). A cell you click
+         or draw is white: a person chose it. Measuring is never held back by yellow cells.
+       - To check them: press "Check one by one" (the blue button after accepting together). The
+         picture zooms to one outline at a time, drawn in orange, and one key decides:
+             K  keep           the outline becomes a white cell, checked by a person
+             N  not a cell     it is taken out (a suggestion is refused) and does not come back
+                               when cells are suggested again
+             R  redraw         draw the right outline on the picture (Oval or Freehand); it takes
+                               the cell's place, name and ID when you let go of the mouse, or press
+                               Enter. Esc keeps the old outline.
+             J  join           the outline is a piece of a cell: click the neighbouring outline
+                               that is part of the same cell (a cell or a suggestion), and the two
+                               become one cell (see "To join" below). The joined cell stays the one
+                               shown, so J again adds a third piece. Esc leaves the outline as it is.
+             P  join as        only with ionomycin spots (see below), when a join is proposed for the
+                proposed       outline shown: it and the neighbour drawn dashed pink become one cell,
+                               as J would join them. Any other key leaves them apart.
+             S  skip           decide later: skipped outlines come back at the end
+             B  back           the outline before, to change its decision
+             H  (hold)         hides every outline while held, to see the cell itself
+             Esc               stops; everything decided so far stays
+         The keys work while the picture or the plugin window is in front. While checking, no key
+         reaches Fiji from the picture (t, the arrows and Delete would add, move or delete outlines).
+         The walk goes through the yellow cells and the suggestions still on offer, row by row
+         across the picture. Each decision is one step that Undo takes back, and Undo shows that
+         outline again. Nothing is measured and no trace is shown while checking, so checking keeps
+         blind choosing blind. With every outline decided the button reads "Check every cell again
+         (N)": a second look at every cell, which changes nothing you have decided unless you do.
+       - Outlines you said are not cells are kept aside, grey and dotted, under the Show switch
+         "not cells" (off at first). While they are shown, a click on one takes that decision back.
+       - To draw: press "Draw or load", then Oval or Freehand, draw around a cell, then press "Add
+         outline" (or t). Drawing and clicking can be mixed freely.
+       - To join the pieces of one cell (Cellpose cuts some round cells into two to four pieces):
+         shift-click each piece on the picture, cells and suggestions alike (a shift-click on a
+         piece again takes it out), or select the cells in the ROI Manager; then press "Join".
+         With fewer than two selected, Join says how to select them. The joined outline is all the
+         pieces together, with gaps of up to 2 pixels between two pieces filled and holes filled.
+         Where the result would still be in parts, two pixels that touch only at a corner are
+         linked by one pixel (a Cellpose outline can itself have such a pixel), and where the
+         nearest pixels of two parts have up to 2 pixels between them off the straight lines (2
+         across and 1 down, say), the pixels of the line between them are filled. Pieces further
+         apart than that are not joined, and the message says how many pixels lie between them
+         where they come closest. The joined cell keeps the name and ID of the largest piece that
+         is a cell (or the ID of the largest suggestion, when none is), is white (checked by a
+         person) and is recorded as "joined". When a piece was carried over (loaded from a file,
+         kept from another recording or drawn before the plugin started), the joined cell is
+         carried over from there too and never counted as chosen blind, and the message says so;
+         when the joined cell is within 40 pixels of the picture's edge while the edge box is
+         ticked, the message says it is left out. The other pieces go: a joined suggestion is no
+         longer offered, and a joined cell leaves the list. One Undo brings every piece back as it
+         was. While checking one by one, J does the same for the outline shown (see above).
+       - To load outlines from a file: press "Draw or load", then "Load outlines…", and choose a
+         .zip of ImageJ outlines (a RoiSet) or one .roi file. Each outline becomes a yellow cell,
+         not yet checked, recorded as "loaded from" the file's name. An outline is skipped when it
+         overlaps a cell already there, or an earlier outline of the same file, by more than half
+         of the smaller of the two. It is not added when it overlaps an outline you said is not a
+         cell by more than half: that decision stands until you take it back (with "not cells"
+         shown, a click on that outline). One that is not wholly inside the picture, is not an
+         outline of an area or cannot be read is refused. The message says how many were added,
+         skipped, not added and refused, and how many of those added overlap another cell by 30 to
+         50 % of the smaller of the two: look at those with Check one by one. One Undo takes the
+         whole load back, also the note that the cells came from the file. Loading shows nothing
+         of the response, so blind choosing stays blind; but the plugin cannot know how a file's
+         outlines were chosen, so loaded cells are recorded as carried over from that file and
+         never counted as chosen blind (see "Outlines already in the ROI Manager").
        - Accepted cells have WHITE outlines with a thick BLACK outer border, distinct from all
          suggestion colours. Edge cells that are left out still use dashed outlines.
        - To remove a cell: click inside its white outline, then "Remove selected". The selected
@@ -405,11 +507,129 @@ HOW TO USE IT
          Up to 20 plugin edits can be undone, preserving cell order and names. Edits made directly in
          the ROI Manager, including adding with t, clear this history rather than being overwritten.
          To remove a group, select several cells in the ROI Manager and press Remove selected.
+       - Your cells are kept on disk as you work, in the results folder:
+         <recording>_cells_in_progress.zip (the outlines) and .csv (how each was chosen, whether a
+         person checked it, where a cell carried over came from, and the outlines refused). They
+         are written at most every 5 seconds,
+         and when the window closes or the recording changes. The next time the plugin starts on the
+         same recording, Step 2 offers "Continue where you stopped". Nothing is loaded unless you
+         press it; it is one change that Undo takes back. Choosing cells afresh instead keeps the
+         earlier sitting's files as <recording>_cells_in_progress_earlier.zip and .csv. Cells chosen
+         blind stay "chosen blind" in a second sitting only if it is blind on the same frames and the
+         response was never shown; once it was, every cell added later counts as chosen after it.
+         The same holds for the ionomycin spots: once they were shown (the .csv then has a last
+         column Spots_shown), every cell added later counts as chosen after them.
      Each cell's background area appears in blue. Click a cell to see only its own background.
        - "Leave out cells within 40 px of the edge" is ticked at the start. While it is
          ticked, suggestions at the edge are not shown, a drawn outline at the edge is not added,
          and edge outlines already in the ROI Manager are drawn dashed and not measured. Untick it
          to treat edge cells like all others. See "Cells at the edge of the picture" below.
+       - Spots from the ionomycin recording. When the same field was also recorded with
+         ionomycin (or KCl), press "Spots from the ionomycin recording…" and choose that
+         recording; the file chooser starts in the folder of this recording. The plugin opens it
+         without showing it and marks where it rose: a small pink dot where a cell rose there,
+         under the Show switch "ionomycin spots" (on as soon as there are spots). Where ionomycin
+         raised nearly every cell, most cells get one (on 14 Dec 2026 Pro 2 capsaicin, 330 of the
+         406 outlines reviewers called a cell); where it raised only some, far fewer do (see
+         Limits below). The status line then says how many outlines (your cells and the
+         suggestions shown) hold no spot, how many hold two or more, and how many spots lie in no
+         outline; two spots joined as one cell count once. Suggestions hidden by their Show
+         switch are left out of these counts, as Check one by one leaves them out. While the edge
+         box is ticked, spots within 40 pixels of the edge are not counted, and a spot that only a
+         suggestion left out at the edge holds is counted apart ("24 lie in no outline, 38 more in
+         suggestions left out at the edge"): a cell drawn around it would be left out as well. On
+         14 Dec 2026 Pro 2 capsaicin, 38 of the 62 spots the line counted in no outline before
+         this rule were such spots. A ring marks each spot in no outline, and a thin line joins
+         two spots that count as one cell. Moving the mouse over an outline also says how many
+         spots it holds. While the spots are being found, Check one by one waits (its button is
+         gray), and while you check one by one, the spots button waits.
+           While you choose cells blind, the button asks first. Whether a cell rose in the
+           ionomycin recording can go with its response to the test drug (see Limits below), so
+           showing the spots ends blind choosing, as showing the response does: the cells you
+           have then stay "chosen blind" as long as you do not change them, and cells added or
+           reshaped afterwards are recorded as chosen after the spots, in this sitting and in a
+           later sitting that continues it. The picture stays on the frames before the response,
+           and no trace is shown. ..._what_was_done.txt says when the spots were first shown.
+           Check one by one: with "Check doubtful outlines first" ticked, the outlines with no
+           spot or with two or more come first, and each outline's count is shown. It is ticked
+           when the spots are found, unless they come from the frames that rose most (see Frames
+           below) or the spots, joined ones counted once, are fewer than half the outlines: then
+           most outlines would come first. An outline with no spot may be no cell, or a cell that
+           did not rise in that recording; two spots may be two cells in one outline, or one long
+           cell.
+           Proposed joins, in Check one by one: when the outline shown holds no spot and comes
+           within 2 pixels of exactly one outline that holds one (one of your cells, or a
+           suggestion shown), the line under the buttons names that neighbour ("your cell 12
+           (yellow, not yet checked)" or "the suggestion graded likely a cell", and on which side)
+           and draws it dashed pink. "Join as proposed (P)" or the key P joins the two, as one
+           step that Undo takes back, and the joined cell is then the outline shown. The registry
+           records it as joined as the ionomycin spots proposed (Checked_how), and
+           ..._what_was_done.txt says how many measured cells hold such a join. Any other key
+           (K, N, R, S, J) leaves them apart; nothing is joined without P. It is a weak hint, and
+           the line says so each time. On 14 Dec 2026 FSK + NGF Pro 2 capsaicin, judged against the
+           cells that Claude agents (not people) reviewed outline by outline on 17 Dec 2026: of the
+           8 proposals on the plugin's own blind suggestions (frames 1-20), 1 joined two pieces of
+           one cell and 5 would have joined two cells; of the 17 on 493 Cellpose outlines of frames
+           1-10, 1 was right and 8 would have joined a cell into its neighbour. P is not J because
+           J means "the next click names the neighbour": with a proposal shown, J and a click still
+           join any other neighbour, and P never joins one you did not see named. The button shows
+           only while there are spots.
+           "Next spot in no outline" zooms to each spot that no outline holds, the strongest
+           first, one press each, so that you can draw the cell there (Oval or Freehand, then t).
+           Spots in suggestions left out at the edge are skipped. The first press says how many
+           spots lie in no outline and how many outlines there are. While the edge box is ticked,
+           a spot less than 64 pixels from the edge (the 40-pixel margin and 24 pixels, about the
+           radius of a cell: the median over the 60 hand-marked cells of Pro 2 is 23.5 pixels)
+           is said to be so: a cell drawn there is left out if it comes within 40 pixels of the
+           edge.
+           On a dim recording many spots in no outline are not cells: stop when they no longer
+           look like cells. Drawing a cell does not start the count again. After the last one the
+           picture shows what it showed before.
+         How it works. Same field: the first 10 frames of both recordings are compared at every
+         shift up to 48 px. On the recordings of 14 Dec and 18 Nov 2026 the same field matched at
+         0.57 to 0.89 and different fields at most 0.15; below 0.35 no spot is made. A shift of up
+         to 10 px is taken off the spots and stated; a larger one is refused. Frames: the
+         plugin's own response finder on that recording gives the peak frames; when it finds no
+         response after frame 10, the 20 frames after frame 10 in which the brightest 1 % of its
+         24-pixel squares rise most are used, and the window says so: the spots then mark only
+         the cells that rose there. The rise picture is those frames minus frames 1-10. The score
+         is the rise picture minus its surroundings. A spot is the highest score within 25 x 25
+         px, kept when it and its rise above what the background did are both more than 10 times
+         the noise of frames 1-10, so that dim and bright recordings are treated alike. Two spots
+         count as one cell when the score dips by less than 20 % on the line between them and
+         they lie at most 60 px apart.
+         No spot is made, and the window says why, when the recording shows another field, sits
+         more than 10 px away, has a different size, more than one channel or fewer than 20
+         frames, moved during frames 1-10 or while it rose, or drifted: during the frames of the
+         rise its field sits 2.5 px or more from where it sat in frames 1-10 (in the 8 pairs of
+         14 Dec and 18 Nov 2026 that gave spots it sat 0.3 to 1.4 px away). It is also refused
+         when no place rose by more than 10 times the noise, and when it is this recording
+         itself or a copy of it (the same first 10 frames at no shift, or a match of 0.99 or more
+         with the same number of frames): its spots would show the response to the test drug.
+         Spots found before stay then. The recording is opened whole beside this one: 300 frames
+         of 1388 x 1040 pixels need about 830 MB of Fiji's memory (Edit > Options > Memory &
+         Threads), and the window says so when Fiji has too little.
+         The spots only help: no outline is added or removed because of them, a join they propose
+         happens only when you press P, and nothing is measured from them. Measure and save writes
+         them only when they are on the picture.
+         Measured again without them (after a new start of the plugin, for example), the earlier
+         ..._ionomycin_spots.csv is removed, and the window and ..._what_was_done.txt say so.
+         Limits: they come from another recording than the test drug, but whether a cell rose
+         there can go with its response to the test drug, in either direction. In 14 Dec 2026
+         FSK + NGF Control 2, 8 of the 15 capsaicin responders held a spot and 20 of the 199 other
+         cells; in Pro 2, 10 of the 19 cells that responded within 60 s and 196 of the 256 others
+         (responders and cells of the plugin's first pass on those recordings). A cell gets no
+         spot when it did not rise in that recording (dead, not loaded with dye, or already
+         high, for example from the test drug) or rose at other frames than most cells (a second
+         peak); one long cell can show two spots; a spot on very bright debris or precipitate is
+         not a cell. Measured on 14 Dec 2026 FSK + NGF Pro 2: 330 of the 406 outlines reviewers
+         called a cell (81 %) hold a spot, and 1 of the 14 called debris. On two dim recordings
+         (18 Nov 2026, ATP; spots found in the same recording as a test, which the plugin itself
+         refuses, and compared with the cells reviewed on it), 49 of 73 and 61 of 101 cells with
+         a clear rise held a spot; those without one had risen less (median 1.3 and 1.7 gray
+         levels, against 3.1 and 2.7), and 130 of 193 and 74 of 144 spots (joined spots counted
+         once) lay on no reviewed cell. In 6 of the 8 dishes of 14 Dec 2026 the ionomycin
+         recording rose only in some cells: there the spots mark fewer cells.
   5. Press "Continue to measure" (or click the Step 3 title), then "Measure and save". The window
      then shows how many cells were measured and the legacy 5-SD screening-rise count.
      That old screening count is not the protocol-defined responder percentage in Step 4.
@@ -426,7 +646,28 @@ In the results folder, in a subfolder named after the recording:
   ..._gray_values_background_corrected_native.csv
                                                   full-precision raw-minus-background input for Step 4.
   ..._roi_registry.csv                            all accepted IDs, geometry hashes, edge exclusions,
-                                                  local background counts and selection basis.
+                                                  local background counts and selection basis; then
+                                                  how each cell was chosen: Chosen_how (clicked
+                                                  suggestion, accepted together, suggestion kept one by
+                                                  one, drawn by hand, joined, loaded from <file>,
+                                                  carried over, drawn before the plugin started, added
+                                                  in the ROI Manager), Suggestion_grade,
+                                                  Checked_by_person (true/false), Checked_how (clicked,
+                                                  drawn, kept one by one, redrawn or reshaped, joined,
+                                                  joined as the ionomycin spots proposed) and
+                                                  Shape_changed (redrawn or joined); when there
+                                                  were ionomycin spots, last Ionomycin_spots: the
+                                                  spots in each cell (two spots joined as one cell
+                                                  count once).
+  ..._ionomycin_spots.csv                         only when there were ionomycin spots: one row per
+                                                  spot (Spot, x, y in the pixels of this recording,
+                                                  score in gray levels, joined_with: the other spots
+                                                  counted as the same cell). Where they came from is
+                                                  in ..._what_was_done.txt. Measured again without
+                                                  spots, the earlier file is removed (and said so).
+  ..._outlines_looked_at_not_cells.csv / .zip     the outlines a person looked at and said are not
+                                                  cells: what each was, its grade and whether the
+                                                  response had been shown. Only when there are any.
   ..._accepted_rois.zip                           all accepted outlines, including premeasurement exclusions.
   ..._for_SimpleCa_every_cell_kept.csv            legacy intensity-lifted diagnostic table. Do not use
                                                   it for fractional amplitude or responder percentages.
@@ -493,6 +734,11 @@ All of it uses Fiji's ordinary commands; the same steps can be done by hand from
   Colour picture       green = all-frames picture (0 to 8); red = the same picture shown 10 to 30, so
                        only very bright objects get red and turn yellow; magenta = response picture.
                        (All three gray levels times the brightness scale.)
+  Gray picture         Step 2's Gray view: the blind picture (below) in gray on a square-root scale
+                       with its top at 24 gray levels times the brightness scale (3 times the top of
+                       the green): a pixel at a share s of the top is drawn at 255 x the square root
+                       of s, and white from the top up. A view only: Cellpose, the grades, the saved
+                       pictures and Step 4 never get it.
   Blind picture        The same steps as the all-frames picture on the frames before the response only
                        (Z Project Sum Slices of those frames, Divide, Subtract Background 150, Gaussian
                        Blur 1.5). Cellpose runs twice on it, never on the response: once shown from
@@ -513,16 +759,43 @@ All of it uses Fiji's ordinary commands; the same steps can be done by hand from
                        (picture_1_shown_0_to_2_gray_levels, picture_2_shown_0_to_8_gray_levels and,
                        with a graphics chip, picture_3_shown_0_to_4_gray_levels) with
                        the picture, Cellpose's outlines and messages; detection_picture.txt (how many
-                       outlines came from each picture); ..._suggestions_rois.zip (all suggestions,
-                       named as in the table); and the table, whose last column says which picture
-                       each suggestion came from.
+                       outlines came from each picture, the share of each picture at its cap and the
+                       order they were merged in); ..._suggestions_rois.zip (all suggestions, named
+                       as in the table); and the table, whose second-to-last column says which
+                       picture each suggestion came from and whose last column is the radius of the
+                       widest circle that fits inside it (see thin strips under HOW THE SUGGESTIONS
+                       ARE GRADED).
                        Tested on four ATP recordings of 18 Nov 2026: of the response-assisted outlines
                        that could be cells, the two pictures together found 68 / 95 / 55 / 62 %
                        (C2 Run1 / C3 Run2 / P2 Run1 / P3 Run2), against 46 / 94 / 34 / 50 % with 0-2
                        alone and 57 / 86 / 45 / 36 % with 0-8 alone. No single cap was best on all
                        four. The cost is 25-55 % more suggestions to review.
+                       Order of the merge: with a brightness scale of 1 the order is the one above
+                       (0-2, then 0-8, then 0-4), chosen on the recordings of 18 Nov 2026. With a
+                       scale above 1 the least clipped picture comes first: the one with the
+                       smallest share of pixels at its cap (255 in the saved picture) keeps all its
+                       outlines, and each other picture, by increasing share, adds an outline when it
+                       shares less than 10 % of the smaller outline's area with every outline kept
+                       before it. A higher cap always clips fewer pixels, so the order is then 0-8,
+                       0-4, 0-2 times the scale. detection_picture.txt and the log give each
+                       picture's share and the order used. On the six dishes of 14 Dec 2026 with a
+                       scale above 1 (2.5 to 9.6) the 0-2 picture had 31 to 49 % of its pixels at
+                       its cap, and keeping all its outlines first cut crowded areas into a mosaic
+                       of straight borders. With the least clipped first, 55 of the 60 cells marked
+                       by hand in one patch of Pro 2 capsaicin got an outline that overlaps them by
+                       half or more, against 47; 37 of 396 spots that brighten with ionomycin were
+                       in no outline, against 104 (Pro 1 capsaicin: 63 of 387, against 130); 57
+                       outlines lay on the dark gaps between cells, against 127; and each dish got
+                       10 to 88 more suggestions (3.5 to 18.8 %). On the recordings of 18 Nov 2026
+                       (scale 1) the 0-2 picture clips 15 to 68 %, and the least clipped first
+                       there would hold 464 of the 706 audited cells of four recordings, against
+                       486, and would give 719 of the 996 cells the reviewers chose such an
+                       outline, against 853 (the reviewers chose most of those cells among
+                       outlines made in the original order, which favours it): so the order
+                       changes only with a scale above 1.
   Order in Step 2      The blue "Next:" line at the top of Step 2 always names the one thing to do:
-                       Suggest cells, Accept likely, click the dashed outlines that are cells, then
+                       Suggest cells, Accept likely, click the dashed outlines that are cells (or
+                       take them all with Accept unsure too), then
                        Add cells that respond… and Continue to measure. In a recording with a response,
                        Add cells that respond… is the highlighted step after the blind cells: blind
                        selection alone leaves cells that only show when they respond without an outline
@@ -533,22 +806,43 @@ All of it uses Fiji's ordinary commands; the same steps can be done by hand from
                        press Add cells that respond… (the same as switching Picture to Response
                        (magenta)); the plugin then looks for the cells that are only visible when
                        they respond, by itself. Every cell is recorded as chosen blind, or as added (or reshaped)
-                       after the response was shown (..._cells_chosen_blind_or_after_response.csv). When
-                       Step 4 finishes it gives % responding for all cells first, then for each group. Only
-                       the blind group is free of selection on the response: the response picture can add
-                       dim cells that respond, never dim cells that do not. A further line gives the % among
-                       quiet cells (required rise 30 % or less), and a switch leaves out the cells whose
-                       corrected fluorescence went below zero. All of it is saved in
-                       ..._percent_responding_<analysis>.csv. A response must hold for 2 samples in a row.
+                       after the response was shown, or after the ionomycin spots were shown when they
+                       ended blind choosing (..._cells_chosen_blind_or_after_response.csv). Cells you
+                       chose on All frames before turning to Before response are not counted as chosen
+                       blind, and in a sitting that started with the response in magenta no cell is.
+                       In Step 4 the row "Added after the response was shown" holds every cell not
+                       chosen blind: also those added after the ionomycin spots were shown or on the
+                       all-frames picture. When Step 4 finishes it gives % responding for all cells
+                       first, then for each group. Only the blind group is free of selection on the
+                       response: the response picture can add dim cells that respond, never dim cells
+                       that do not. A further line gives the % among quiet cells (required rise 30 % or
+                       less), and a switch leaves out the cells whose corrected fluorescence went below
+                       zero. All of it is saved in ..._percent_responding_<analysis>.csv. A response
+                       must hold for 2 samples in a row.
   Grades               responds = the outline rises on its own at the stimulus (more than 0.5 gray levels,
                        1.25 times its surroundings, and 5 % of its own brightness), also when part of it
                        is very bright; likely = dim, even, clearly brighter than its surroundings;
                        precipitate? = very bright and no rise of its own; unsure = the rest.
   Show                 One switch per kind drawn on the picture (your cells, likely a cell, unsure,
                        background, precipitate?, responds). Click one to hide or show that kind;
-                       double-click to see only that kind (again for everything).
+                       double-click to see only that kind (again for everything). "not checked" (the
+                       yellow cells) is in the row while there are any; "thin strip?" (violet) while
+                       there are suggestions flagged as thin strips; "not cells" (the outlines you
+                       refused, off at first) once you have refused one.
   The four actions     Suggest cells, Accept likely, Add cells that respond... and Continue to measure keep
                        their places. The blue one is the next to press; a gray one cannot be pressed now.
+                       "Check one by one" has its own row under them and is the blue one after
+                       Accept likely; while checking, its rows hold Keep, Not a cell, Redraw, Join,
+                       Skip, Back and Stop checking.
+  First pass           A cell nobody looked at one by one (accepted together, carried over from another
+                       recording, or put into the ROI Manager without being drawn on this picture) is
+                       "not yet checked". Measure and save says how many there were ("Checked by a
+                       person: … : first pass." in ..._what_was_done.txt), the registry says which, and
+                       Step 4 shows "first pass: N of M cells not checked by a person" on the result
+                       tile. Checking one by one changes no measurement: the same outlines give the
+                       same tables, byte for byte, however they were chosen.
+                       Accept likely reads "Accept unsure too (N)" once no likely outline is left and
+                       unsure ones are; that one is an offer and is never the blue button.
   Step 4 start values  The frames confirmed for blind selection become the baseline and the stimulus is
                        taken to follow their last frame (more than 30 frames: the last 20 are the resting
                        baseline). Otherwise the frames before the rise the plugin found. The settings
@@ -558,8 +852,8 @@ All of it uses Fiji's ordinary commands; the same steps can be done by hand from
                        views. "View options" on the picture opens the outline, cell number and zoom
                        controls. "Plot options" opens All traces, Thresholds, Signal and the Y axis.
                        "More settings" under Timing holds the labels for the output, recorded
-                       timestamps, the rule type and protocol file, diagnostic files and review
-                       marks. Each stays open or closed as you left it.
+                       timestamps, the rule type and protocol file, diagnostic files, review
+                       marks and the correction for fading. Each stays open or closed as you left it.
                        The plot opens on "Responders vs non-responders": the average of the cells
                        that responded against the average of those that did not. "Average" is the
                        mean trace (with SEM) of all cells, or of the group chosen under Show, and
@@ -692,6 +986,35 @@ audited cells: look through them and remove the wrong ones.
 On four recordings whose outlines had been reviewed one by one (1396 outlines), the share that
 reviewers accepted as cells was: responds 83 %, likely 80 %, unsure 41 %, probably precipitate 12 %.
 So the grades help, but about one in five cyan outlines is still not a cell. You decide.
+"Accept unsure too" takes every unsure outline still offered at once: not the ones at the edge
+while "Leave out cells at the picture's edge" is ticked, not one that overlaps a cell you
+already have, and never the ones graded "very bright: probably precipitate" or flagged as thin
+strips. In the four recordings above about 4 in 10 unsure outlines were cells, so there it would add
+more wrong outlines than right ones. In the dense dishes of 14 Dec 2026 (16 recordings, 1451 unsure
+outlines taken, not reviewed one by one) most of them behaved as cells do: in the two NGF
+dishes of one group 64 of 90 and 78 of 92 of them responded to ionomycin, against 100 of 142
+and 160 of 176 of the likely ones. They are dimmer, though: 345 of the 1451 had no resting
+signal above their local background and could not be scored, against 72 of 2123 likely ones,
+and with capsaicin 29 of 285 of them responded against 36 of 642 likely ones. So taking them
+changes a result: look through them afterwards. The log of Measure and save says how many of
+the measured cells were suggestions of each grade, so a set taken this way can be told from
+one clicked one by one.
+Thin strips: a suggestion inside which no circle with a radius of 7 pixels fits, a thin strip or a
+small speck, is flagged as a thin strip. The last column of the table of suggestions gives the
+radius of the widest circle that fits inside each one. A flagged suggestion is drawn violet with
+dashes and dots, keeps its grade, and the hover says why it is flagged. Accept likely and Accept
+unsure too never take it; one click takes it like any other suggestion, and Check one by one shows
+it. Outlines you draw or have taken are never flagged. The 7 pixels were set at 0.645 micrometres
+per pixel; a recording with another square pixel size in micrometres gets the same width in
+micrometres, and one without a size in micrometres gets 7 pixels. On the 13 recordings of 18 Nov
+2026 the thinnest of the 996 cells the reviewers chose had a radius of 9.9 pixels (median 20.2), and
+of the 2967 suggestions they were shown (3759 in all; the 792 within 40 pixels of the edge were
+hidden from them), 72 graded likely or unsure were under 7 (110 of all 3759), and they took none of
+them. On the eight dishes of 14 Dec 2026, 42 of 3017 suggestions are flagged (2 to 15 per dish), and
+the thinnest of the 60 cells marked by hand on Pro 2 capsaicin has a radius of 15.8 pixels.
+"Check one by one" is the way to look through them: each outline taken together is yellow until a
+person keeps, redraws or refuses it, and the registry records which cells a person checked. The
+grades only order the work; the person has the final word on every cell that is measured.
 
 HOW LONG THE SUGGESTIONS TAKE
 Cellpose is fast only with a graphics chip it can use: the chip in Apple-silicon Macs, or an NVIDIA
@@ -760,6 +1083,16 @@ as chosen blind:
 Outlines drawn on this recording's own window before the plugin started are kept without a
 question. They were not chosen in the plugin either: the record says "drawn before the plugin
 started", and Step 4 counts them under Carried over.
+Outlines added with "Load outlines…" in Step 2 are recorded the same way, as carried over from
+the file ("Carried over from the file cells.zip"), also after Check one by one and in a later
+sitting taken up with "Continue where you stopped". Their Chosen_how is "loaded from cells.zip".
+A cell joined from pieces of which one was carried over is carried over too: from where the
+piece that keeps its name and ID came from, or, when that piece was chosen on this recording,
+from where the largest carried-over piece came from. Its Chosen_how is "joined". "Continue where
+you stopped" keeps every carried-over cell carried over from where it came from: the .csv of the
+cells in progress has a column Carried_over with the same words as the cell selection basis. When the plugin asks about
+outlines that were loaded from a file in another window, it names the file ("The ROI Manager
+holds 3 outlines loaded from the file cells.zip.").
 With an empty ROI Manager at the start and the recording left open, every saved file is as before.
 
 "‹ Change recording" asks its own question: Clear outlines and go back, Keep outlines and go back,

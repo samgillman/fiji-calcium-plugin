@@ -124,6 +124,13 @@ try {
                 assert ui.nextLine.height == 2 * line : 'One line of words, room for two'
                 ui.nextLine.setText('<html><b>Next:</b> ' + ('word ' * 22) + '</html>'); ui.frame.validate()
                 assert ui.nextLine.height == 2 * line && SwingUtilities.convertPoint(ui.suggest.parent, ui.suggest.location, ui.choose.body).y == shortTop : 'Two lines of words: nothing under them moved'
+                // The longest sentences the step says, with a three-figure count, are within the two lines.
+                ['click the dashed outlines that are real cells, or <b>Accept unsure too (888)</b>. Then <b>Add cells that respond…</b> and <b>Continue to measure</b>.',
+                 'click the dashed outlines that are real cells, or <b>Accept unsure too (888)</b>. Then <b>Add cells that respond…</b> or <b>Continue to measure</b>.',
+                 'click the dashed outlines that are real cells, or <b>Accept unsure too (888)</b>, then <b>Continue to measure</b>.'].each { String said ->
+                    ui.nextLine.setText('<html><b>Next:</b> ' + said + '</html>'); ui.frame.validate()
+                    assert ui.nextLine.height == 2 * line && SwingUtilities.convertPoint(ui.suggest.parent, ui.suggest.location, ui.choose.body).y == shortTop : 'More than two lines: ' + said
+                }
                 ui.nextLine.setText('<html>' + ('several words that have to wrap ' * 12) + '</html>'); ui.frame.validate()
                 int wide = ui.nextLine.height; assert wide > 2 * line : 'A sentence that needs more than two lines still gets them'
                 // The four actions keep their places and sizes whatever they say and whichever is the blue one.
@@ -135,7 +142,7 @@ try {
                 assert places() == before && ui.accept.width >= ui.accept.getFontMetrics(ui.accept.font).stringWidth(ui.accept.text) + 20 : 'Labels and the blue button change; places do not'
                 assert before[0].y == before[1].y && before[2].y == before[3].y && before[0].x == before[2].x && before[1].x == before[3].x && before[0].width == before[2].width && before[1].width == before[3].width
                 // The picture choice is one joined control: each part starts on the last pixel of the one before.
-                def parts = ui.views.parts; assert parts.size() == 3 && (1..2).every { parts[it].x == parts[it - 1].x + parts[it - 1].width - 1 && parts[it].height == parts[0].height }
+                def parts = ui.views.parts; assert parts.size() == 4 && (1..3).every { parts[it].x == parts[it - 1].x + parts[it - 1].width - 1 && parts[it].height == parts[0].height }
                 // A trace takes its room when it is shown, and nothing else is squeezed.
                 ui.trace.setVisible(true); ui.frame.refreshContents(); ui.frame.validate(); controlsFit(ui); assert ui.trace.height >= ui.trace.preferredSize.height; ui.trace.setVisible(false)
                 // A long file name is cut in its middle to the width there is; the whole name is one hover away.
