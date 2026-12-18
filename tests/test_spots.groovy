@@ -1,7 +1,8 @@
 // Ionomycin spots: a second recording of the same field marks about one spot per cell. The field check (same field, shift up to
 // 10 px taken off, a different field or a larger shift refused), the frames of the rise, the rule scaled to the noise (a dim
-// copy gives the same spots), the dip rule that joins two spots of one cell, the refusals (no rise, movement), the counts
-// inside outlines, the join proposals, the table of spots and the registry's last column. Synthetic recordings; no window.
+// copy gives the same spots), the dip rule that joins two spots of one cell, the refusals (the recording itself or a copy of it,
+// no rise with or without fading, movement, a slow drift), the counts inside outlines, the join proposals, the table of spots
+// and the registry's last column. Synthetic recordings; no window.
 import ij.ImagePlus
 import ij.ImageStack
 import ij.gui.OvalRoi
@@ -20,9 +21,10 @@ cells[3][4] = 0                      // does not respond
 def longCell = [[150, 290], [172, 290]]   // two bright ends of one long cell, joined by a bright body
 def pair = [[268, 288], [296, 288]]       // two separate round cells, a dark gap between them
 def risingOnly = null                     // when set, only these cells rise (the long cell and the pair do not)
+double fading = 0.05d                     // how much the whole field fades per frame
 def field = { int dx, int dy, int f, boolean rising, double scale, double noiseSd, long seed, boolean other ->
     float[] px = new float[w * h]; def noise = new Random(seed * 1000 + f)
-    for (int i = 0; i < px.length; i++) px[i] = (float) (scale * (300 - 0.05 * f) + noiseSd * noise.nextGaussian())
+    for (int i = 0; i < px.length; i++) px[i] = (float) (scale * (300 - fading * f) + noiseSd * noise.nextGaussian())
     def blob = { double cx, double cy, double sd, double amp -> int r = (int) (3 * sd)
         for (int y = -r; y <= r; y++) for (int x = -r; x <= r; x++) { int xx = (int) Math.round(cx + x + dx), yy = (int) Math.round(cy + y + dy)
             if (xx >= 0 && xx < w && yy >= 0 && yy < h) px[yy * w + xx] += (float) (scale * amp * Math.exp(-(x * x + y * y) / (2 * sd * sd))) } }
@@ -74,6 +76,21 @@ def far = Spots.find(here, recording(60, { f -> [15, 0] }, true), 'far.tif')
 assert far.refused != null && far.refused.contains('15 px right') && far.refused.contains('more than the 10 px') : far.refused
 def flat = Spots.find(here, recording(60, still, false), 'flat.tif')
 assert flat.refused != null && flat.refused.startsWith('it does not rise') && !flat.finder : flat.refused
+// nothing rises and nothing fades: camera noise alone keeps the brightest squares a little above frames 1-10, and no spot passes
+fading = 0d
+def still2 = Spots.find(here, recording(60, still, false, 1d, 4d, 5L), 'still.tif')
+fading = 0.05d
+assert still2.refused != null && still2.refused.startsWith('it does not rise: in frames ') && still2.refused.contains('no place rose by more than 10 times the noise') && still2.count == 0 : [still2.refused, still2.topRise]
+// a slow drift: no frame 8 px from where the field sits, but frames 1-10 and the rise frames about 4 px apart
+def drifting = Spots.find(here, recording(60, { f -> [(int) Math.round(-4 + 8 * (f - 1) / 59d), 0] }, true), 'drift.tif')
+assert drifting.refused != null && drifting.refused.startsWith('its field drifted: during frames ') && drifting.refused.contains('(2.5 px or more)') : drifting.refused
+// the recording the cells are chosen on, or a copy of it: its spots would be its own responders
+ImagePlus itself = new ImagePlus('drug.tif', here)
+assert Spots.find(here, itself, 'drug.tif').refused == Spots.ITSELF
+def brighter = new ImageStack(w, h); (1..here.getSize()).each { brighter.addSlice('' + it, here.getProcessor(it).duplicate().convertToFloat().tap { add(1d) }) }
+def copied = Spots.find(here, new ImagePlus('drug copy.tif', brighter), 'drug copy.tif')
+assert copied.refused == Spots.ITSELF && copied.match >= 0.99d : [copied.refused, copied.match]
+assert Spots.ITSELF.startsWith('it is this recording itself, so its spots would show the response to the test drug')
 def shaken = Spots.find(here, recording(60, { f -> f <= 3 ? [16, 3] : [3, -2] }, true), 'shaken.tif')
 assert shaken.refused != null && shaken.refused.contains('the field moved in it during frames 1-3') : shaken.refused
 def small = Spots.find(here, new ImagePlus('small', new ShortProcessor(200, 100)), 'small.tif')
@@ -82,7 +99,7 @@ def stackOf = { int frames -> def st = new ImageStack(w, h); frames.times { st.a
 assert Spots.find(here, stackOf(12), 'few.tif').refused.contains('it has 12 frames')
 def twoChannels = stackOf(40); twoChannels.setDimensions(2, 1, 20)
 assert Spots.find(here, twoChannels, 'two.tif').refused == 'it has 2 channels; the plugin reads recordings of one channel'
-println 'PASS: refused with a reason: another field (' + String.format(Locale.US, '%.2f', otherField.match) + '), a field 15 px away, no rise, movement in frames 1-3, another size, 12 frames, two channels'
+println 'PASS: refused with a reason: another field (' + String.format(Locale.US, '%.2f', otherField.match) + '), a field 15 px away, no rise (fading or not), movement in frames 1-3, a drift of ' + String.format(Locale.US, '%.1f', drifting.drift) + ' px, the recording itself and a copy of it, another size, 12 frames, two channels'
 
 // the frames where the field rises most, when its own response finder finds no response: only two cells respond, too few
 // squares change for the response finder
@@ -121,7 +138,10 @@ int e0 = ends[0][0], e1 = ends[1][0]
 assert rows[e0 + 1][4] == String.valueOf(e1 + 1) && rows[e1 + 1][4] == String.valueOf(e0 + 1) && rows[two[0][0] + 1][4] == ''
 assert rows.drop(1).every { it[1] ==~ /\d+/ && it[2] ==~ /\d+/ && it[3] ==~ /\d+\.\d\d/ }
 String said = s.sentence()
-assert said.startsWith('Ionomycin spots: ' + s.count + ' spots from ionomycin.tif (60 frames)') && said.contains('sits 3 px right and 2 px up of this one, and the spots were moved back by that much') && said.contains('say nothing about the test response') && !said.contains('\u2014') : said
+assert said.startsWith('Ionomycin spots: ' + s.count + ' spots from ionomycin.tif (60 frames)') && said.contains(s.groups + ' after joining two spots that belong to one cell by the dip rule') && said.contains('sits 3 px right and 2 px up of this one, and the spots were moved back by that much') && !said.contains('\u2014') : said
+// the limits say what was measured: whether a cell rose there can go with its response to the test drug
+assert said.contains('whether a cell rose there can go with its response to the test drug') && said.contains('8 of the 15 capsaicin responders held a spot and 20 of the 199 other cells') && !said.contains('say nothing') : said
+assert said.contains('During those frames its field sits ') && said.contains('px from where it sat in frames 1-10')
 assert otherField.sentence().startsWith('Ionomycin spots: none from other.tif: its first 10 frames do not show the same field')
 println 'PASS: the table (Spot, x, y, score, joined_with) and the record of what was done'
 
