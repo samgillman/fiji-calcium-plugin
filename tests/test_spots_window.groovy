@@ -168,7 +168,16 @@ try {
         assert line.startsWith('No spots from other.tif: its first 10 frames do not show the same field as this recording') && line.endsWith('The spots from ionomycin.tif stay.') : line
         assert hooks.spots().is(spots)
     }
-    println 'PASS: a recording of another field is refused with its reason; the spots there were stay'
+    // too little memory to open the second recording: said in plain words, and the spots there were stay
+    Spots.open = { String path -> throw new OutOfMemoryError('Java heap space') }
+    findSpots(hooks)
+    onUI {
+        String line = clean(hooks.spotsLine.text).replace('&gt;', '>').replace('&amp;', '&')
+        assert line.startsWith('No spots from other.tif: Fiji has too little memory to open it beside this recording (') && line.contains(' MB; Edit > Options > Memory & Threads).') && line.endsWith('The spots from ionomycin.tif stay.') : line
+        assert hooks.spots().is(spots) && hooks.spotsBtn.enabled
+    }
+    Spots.open = { String path -> next }
+    println 'PASS: a recording of another field is refused with its reason, and one Fiji has too little memory for is named so; the spots there were stay'
 
     // ---- Measure and save with the spots ----
     measure(hooks)

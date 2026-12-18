@@ -505,7 +505,9 @@ HOW TO USE IT
          No spot is made, and the window says why, when the recording shows another field, sits
          more than 10 px away, has a different size, more than one channel or fewer than 20
          frames, moved during frames 1-10 or while it rose, or did not rise at all. Spots found
-         before stay then.
+         before stay then. The recording is opened whole beside this one: 300 frames of
+         1388 x 1040 pixels need about 830 MB of Fiji's memory (Edit > Options > Memory &
+         Threads), and the window says so when Fiji has too little.
          The spots only help: no outline is added, removed or joined because of them, and nothing
          is measured from them. Limits: they come from a different recording than the test drug
          and say nothing about the test response. A cell gets no spot when it did not rise in that

@@ -9539,7 +9539,8 @@ spotsBtn.addActionListener({ e ->
             if (other == null) problem = 'it could not be opened'
             else try { found = CalciumSpots.find(here, other, path, { String s -> javax.swing.SwingUtilities.invokeLater { spotsLine.say(CalciumInstaller.escape(s)) } }) }
             finally { other.flush() }
-        } catch (Throwable t) { problem = t.message ?: t.toString() }
+        } catch (OutOfMemoryError t) { problem = 'Fiji has too little memory to open it beside this recording (' + (Runtime.getRuntime().maxMemory() >> 20) + ' MB; Edit > Options > Memory & Threads)' }
+        catch (Throwable t) { problem = t.message ?: t.toString() }
         javax.swing.SwingUtilities.invokeLater {
             spotsBusy = false; spotsBtn.setEnabled(walk == null)
             String why = found == null ? problem : found.refused
