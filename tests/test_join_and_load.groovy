@@ -1,14 +1,17 @@
 // Join outlines and Load outlines from a file (the person has the final word on the cells: both are a person's own changes,
 // one Undo step each). Driven through the whole plugin on small synthetic recordings; no window is shown.
 //   geometry  the joined outline is the union of the pieces, gaps of up to 2 pixels closed (only between two pieces) and holes
-//             filled; pieces further apart are refused; checked against a pixel-by-pixel reference
+//             filled, checked against a pixel-by-pixel reference; pixels that touch only at a corner and pieces whose nearest
+//             pixels have up to 2 pixels between them are linked; pieces further apart are refused with the true distance
 //   join      shift-click and the ROI Manager's selection, the Join button, the joined cell's name, ID and record, one Undo
 //             brings every piece back exactly, the cells in progress and Continue
 //   walk      J in Check one by one: a click on the neighbour joins, the joined cell stays the one shown (J adds a third
 //             piece), Esc changes nothing, Undo offers the pieces again
 //   blind     joining and loading show nothing of the response; a join while blind is chosen blind, after the response it is not;
-//             loaded cells are carried over from their file, never chosen blind
-//   load      a .zip or one .roi: added, skipped and refused counted, the cells yellow and "loaded from <file>", one Undo
+//             loaded cells are carried over from their file, never chosen blind, and so is a cell joined from a loaded piece
+//   load      a .zip or one .roi: added, skipped, left out (said not to be cells) and refused counted, the cells yellow and
+//             "loaded from <file>", one Undo, which also puts back where outlines came from; a cell joined from a loaded
+//             piece stays carried over from the file in a second sitting
 //   width     the new buttons do not make the window wider
 // -Dcalcium.test.parts=geometry,join,... runs only those parts.
 import ij.*
@@ -143,14 +146,44 @@ try {
             Set all = [] as Set; for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++) if (!out.contains([x, y])) all << [x, y]
             all
         }
+        // parts that hang together side by side, and whether background is enclosed
+        def parts4 = { Set px -> Set seen = [] as Set; int n = 0
+            px.each { p -> if (seen.contains(p)) return; n++; List queue = [p]; seen << p
+                while (queue) { def q = queue.remove(queue.size() - 1); [[1, 0], [-1, 0], [0, 1], [0, -1]].each { d -> def r = [q[0] + d[0], q[1] + d[1]]; if (px.contains(r) && !seen.contains(r)) { seen << r; queue << r } } } }
+            n }
+        def holed = { Set px -> int x0 = px.collect { it[0] }.min() - 1, x1 = px.collect { it[0] }.max() + 1, y0 = px.collect { it[1] }.min() - 1, y1 = px.collect { it[1] }.max() + 1
+            Set out = [] as Set; List queue = [[x0, y0]]; out << [x0, y0]
+            while (queue) { def q = queue.remove(queue.size() - 1); [[1, 0], [-1, 0], [0, 1], [0, -1]].each { d -> def r = [q[0] + d[0], q[1] + d[1]]; if (r[0] >= x0 && r[0] <= x1 && r[1] >= y0 && r[1] <= y1 && !px.contains(r) && !out.contains(r)) { out << r; queue << r } } }
+            out.size() + px.size() < (x1 - x0 + 1) * (y1 - y0 + 1) }
+        // the nearest two pixels of two sets, counted across, down or diagonally, whichever is more
+        def apartBy = { Set a, Set b -> int best = Integer.MAX_VALUE; a.each { p -> b.each { q -> best = Math.min(best, Math.max(Math.abs(p[0] - q[0]), Math.abs(p[1] - q[1]))) } }; best }
         def joins = { String what, List<Roi> pieces -> Map got = Join.join(pieces, W, H); assert got.roi != null : what + ': ' + got.problem
             Set want = reference(pieces); assert pixelsOf(got.roi) == want && got.area == want.size() : what + ': the joined outline is not the reference'; got }
+        // where the reference is still in parts: all of it, linked into one part without holes, each pixel added next to it
+        def links = { String what, List<Roi> pieces -> Map got = Join.join(pieces, W, H); assert got.roi != null : what + ': ' + got.problem
+            Set want = reference(pieces), back = pixelsOf(got.roi), union = [] as Set; pieces.each { union.addAll(pixelsOf(it)) }
+            assert parts4(want) > 1 : what + ': the reference is one part already'
+            assert back.containsAll(want) && parts4(back) == 1 && !holed(back) : what + ': not one outline holding the reference'
+            assert (back - want).every { p -> (-1..1).any { dx -> (-1..1).any { dy -> want.contains([p[0] + dx, p[1] + dy]) } } } : what + ': a pixel added away from the pieces'
+            assert got.area == back.size() && got.closed == (back - union).size(); got }
         def refuses = { String what, List<Roi> pieces -> Map got = Join.join(pieces, W, H); assert got.problem && got.roi == null : what + ' should be refused'; got.problem }
         assert joins('touching', [new Roi(20, 20, 10, 10), new Roi(30, 20, 10, 10)]).with { area == 200 && closed == 0 } : 'Touching pieces: the union, nothing more'
         assert joins('1 pixel apart', [new Roi(20, 20, 10, 10), new Roi(31, 20, 10, 10)]).with { area == 210 && closed == 10 }
         assert joins('2 pixels apart', [new Roi(20, 20, 10, 10), new Roi(32, 20, 10, 10)]).with { area == 220 && closed == 20 }
-        assert refuses('3 pixels apart', [new Roi(20, 20, 10, 10), new Roi(33, 20, 10, 10)]) == 'These outlines do not touch: more than 2 pixels lie between them.'
-        assert refuses('one of three too far', [new Roi(20, 20, 10, 10), new Roi(30, 20, 10, 10), new Roi(60, 20, 10, 10)]).startsWith('These outlines do not all touch')
+        assert refuses('3 pixels apart', [new Roi(20, 20, 10, 10), new Roi(33, 20, 10, 10)]) == 'These outlines do not touch: 3 pixels lie between them where they come closest.'
+        assert refuses('one of three too far', [new Roi(20, 20, 10, 10), new Roi(30, 20, 10, 10), new Roi(60, 20, 10, 10)]) == 'These outlines do not all touch: 20 pixels lie between two of them where they come closest.'
+        // a piece with a pixel that touches the rest only at a corner, as Cellpose's outlines can have: linked by one pixel
+        def cornered = new PolygonRoi([10, 20, 20, 21, 21, 20, 20, 10] as int[], [30, 30, 40, 40, 41, 41, 40, 40] as int[], 8, Roi.FREEROI)
+        assert pixelsOf(cornered).size() == 101 && pixelsOf(cornered).contains([20, 40]) && parts4(pixelsOf(cornered)) == 2 : 'The test piece has its corner pixel'
+        assert links('a piece with a corner pixel', [cornered, new Roi(10, 20, 10, 10)]).with { area == 202 && closed == 1 }
+        // a straight diagonal gap of 2 pixels: closed, and linked side by side
+        assert links('a diagonal gap of 2 pixels', [new Roi(20, 20, 10, 10), new Roi(32, 32, 10, 10)]).with { area == 205 && closed == 5 }
+        links('two ovals 2 pixels apart diagonally', [new OvalRoi(60, 60, 11, 15), new OvalRoi(73, 56, 9, 8)])
+        // nearest pixels 2 pixels apart off the straight lines: the line between them
+        assert links('two pixels, 2 apart and 1 down', [new Roi(20, 20, 1, 1), new Roi(23, 21, 1, 1)]).with { area == 5 && closed == 3 }
+        assert refuses('a diagonal gap of 3 pixels', [new Roi(20, 20, 10, 10), new Roi(33, 33, 10, 10)]) == 'These outlines do not touch: 3 pixels lie between them where they come closest.'
+        def split = new ShapeRoi(new Roi(100, 100, 5, 5)).or(new ShapeRoi(new Roi(110, 100, 5, 5)))
+        assert refuses('a piece in two parts', [split, new Roi(100, 105, 5, 5)]) == 'One of these outlines is itself in parts more than 2 pixels apart.'
         joins('corners touching', [new Roi(20, 20, 10, 10), new Roi(30, 30, 10, 10)])
         joins('diagonal gap', [new Roi(20, 20, 10, 10), new Roi(31, 31, 10, 10)])
         assert refuses('one outline', [new Roi(20, 20, 10, 10)]) == 'It takes two or more outlines to join.'
@@ -166,19 +199,23 @@ try {
         // a ring cut into four: the hole in the middle is filled
         def ring = (0..3).collect { int k -> Set px = [] as Set; for (int y = 60; y <= 140; y++) for (int x = 60; x <= 140; x++) { double dx = x - 100, dy = y - 100, r = Math.hypot(dx, dy), a = Math.atan2(dy, dx) + Math.PI; if (r >= 12 && r < 30 && (int) Math.floor(a / (Math.PI / 2)) == k && Math.abs(Math.sin(2 * a)) * r > 1.2) px << [x, y] }; traced(px) }
         Map g = joins('a ring of four', ring); assert g.roi.contains(100, 100) && pixelsOf(g.roi).contains([100, 100]) : 'The hole of a ring is filled'
-        // random pairs of ovals 0 to 4 pixels apart: always the reference outline, or refused for a gap of more than 2 pixels
-        def random = new Random(5); int both = 0, apart = 0
+        // random pairs of ovals 0 to 4 pixels apart: joined exactly when at most 2 pixels lie between their nearest pixels; the
+        // reference outline whenever it is one part; refused pairs with the true number of pixels between them
+        def random = new Random(5); int both = 0, linked = 0, apart = 0
         80.times { int k ->
             int w1 = 6 + random.nextInt(18), h1 = 6 + random.nextInt(18), w2 = 6 + random.nextInt(18), h2 = 6 + random.nextInt(18)
             def a = new OvalRoi(60, 60, w1, h1), b = new OvalRoi(60 + w1 + random.nextInt(6) - 2, 60 + random.nextInt(h1) - h2.intdiv(2), w2, h2)
-            Map got = Join.join([a, b], W, H)
-            if (got.problem) { assert got.problem.startsWith('These outlines do not touch') : got.problem; apart++ } else { assert pixelsOf(got.roi) == reference([a, b]) : 'random pair ' + k; both++ }
+            Map got = Join.join([a, b], W, H); int d = apartBy(pixelsOf(a), pixelsOf(b))
+            assert (got.roi != null) == (d <= 3) : 'random pair ' + k + ': ' + (d - 1) + ' pixels between, ' + (got.problem ?: 'joined')
+            if (got.problem) { assert got.problem == 'These outlines do not touch: ' + (d - 1) + ' pixels lie between them where they come closest.' : got.problem; apart++ }
+            else if (parts4(reference([a, b])) == 1) { assert pixelsOf(got.roi) == reference([a, b]) : 'random pair ' + k; both++ }
+            else { links('random pair ' + k, [a, b]); linked++ }
         }
-        assert both > 20 && apart > 5
+        assert both > 20 && linked > 0 && apart > 5 : [both, linked, apart]
         // overlapping more than half of the smaller one
         def px = { Roi r -> Join.pixels(r) }
         assert Join.overlapsMostly(px(new Roi(10, 10, 10, 10)), px(new Roi(14, 10, 10, 10))) && !Join.overlapsMostly(px(new Roi(10, 10, 10, 10)), px(new Roi(15, 10, 10, 10))) && Join.overlapsMostly(px(new Roi(10, 10, 4, 4)), px(new Roi(0, 0, 40, 40)))
-        println 'PASS: a joined outline is the union of the pieces with gaps of up to 2 pixels between two pieces closed and holes filled, pixel for pixel; pieces further apart are refused (' + both + ' random pairs joined, ' + apart + ' refused)'
+        println 'PASS: a joined outline is the union of the pieces with gaps of up to 2 pixels between two pieces closed and holes filled, pixel for pixel; pixels touching only at a corner and nearest pixels up to 2 apart are linked; pieces further apart are refused with the pixels between them (random pairs: ' + both + ' joined as the reference, ' + linked + ' linked, ' + apart + ' refused)'
     }
 
     if ('join' in parts) {
@@ -248,7 +285,7 @@ try {
             int e = (0..<manager.getCount()).find { idOf(hooks, manager.getRoi(it)) == idOf(hooks, E) }
             List now = held(); int steps = hooks.cellEdits.history.size()
             manager.setSelectedIndexes([k, e] as int[]); assert !hooks.joinSelected()
-            assert clean(hooks.editHint.text) == 'Not joined. These outlines do not touch: more than 2 pixels lie between them. Join is for the pieces of one cell that touch or nearly touch.' : clean(hooks.editHint.text)
+            assert clean(hooks.editHint.text) == 'Not joined. These outlines do not touch: 3 pixels lie between them where they come closest. Join is for the pieces of one cell, with gaps of up to 2 pixels between them.' : clean(hooks.editHint.text)
             assert held() == now && hooks.cellEdits.history.size() == steps
             // one Undo: both cells back, byte for byte, with their names and what was known of them
             hooks.undoBtn.doClick()
@@ -264,9 +301,14 @@ try {
             assert hooks.joinOutlines([c1Id]).problem == 'It takes two or more outlines to join.'
             assert hooks.joinOutlines([c1Id, c1Id, cellAt(hooks, 60, 260)]).problem == 'It takes two or more outlines to join.' : 'The same cell twice is one piece'
             assert hooks.joinOutlines([c1Id, new OvalRoi(200, 400, 10, 10)]).problem == 'One of these outlines is neither a cell nor a suggestion on offer.'
-            // a cell and a suggestion on offer: the cell keeps its ID, whatever the sizes
             String wedgeCell = idOf(hooks, cellAt(hooks, centre(WEDGES[0])[0], centre(WEDGES[0])[1]))
             Map third = sug.find { it.roi.is(WEDGES[2]) }
+            // the entry of a suggestion that was clicked since, and is a cell now: that cell
+            int steps = hooks.cellEdits.history.size()
+            hooks.clickCellAt(centre(WEDGES[2])[0], centre(WEDGES[2])[1]); assert !offered(hooks).any { it.is(WEDGES[2]) } && hooks.cellEdits.history.size() == steps + 1
+            got = hooks.joinOutlines([third, wedgeCell]); assert got.joined && got.pieces == 2 && got.carried == null && got.edge == false : got
+            hooks.undoBtn.doClick(); hooks.undoBtn.doClick(); assert offered(hooks).any { it.is(WEDGES[2]) } && hooks.cellEdits.history.size() == steps
+            // a cell and a suggestion on offer: the cell keeps its ID, whatever the sizes
             got = hooks.joinOutlines([third, wedgeCell], 'join from a proposal')
             assert got.joined && got.id == wedgeCell && hooks.cellEdits.history.last().label == 'join from a proposal' && !offered(hooks).any { it.is(WEDGES[2]) }
             assert hooks.chosenHow[wedgeCell].grade == 'likely'
@@ -306,8 +348,21 @@ try {
             hooks.cellEdits.remove([(0..<manager.getCount()).find { idOf(hooks, manager.getRoi(it)) == joinedId }]); hooks.refresh(true)
             assert offered(hooks).isEmpty() : 'After Continue the joined pieces stay joined: with the joined cell removed they are not offered again'
         }
-        close(hooks); imp.close()
         println 'PASS: the cells in progress keep each join and its pieces; Continue brings them back and the pieces stay joined'
+
+        // a cell joined at the picture's edge while the edge box is ticked: the message says it is left out
+        onUI {
+            hooks.edgeBox.setSelected(false)
+            hooks.proposals.addAll([new Roi(10, 420, 8, 8), new Roi(18, 420, 8, 8)].collect { suggestionOf(it, 1) + [edge: true] }); hooks.refresh(true)
+            assert hooks.acceptAll() == 2
+            hooks.edgeBox.setSelected(true); hooks.refresh(true)
+            int i = (0..<manager.getCount()).find { manager.getRoi(it).contains(13, 423) }, j = (0..<manager.getCount()).find { manager.getRoi(it).contains(21, 423) }
+            manager.setSelectedIndexes([i, j] as int[]); hooks.joinBtn.doClick()
+            assert clean(hooks.editHint.text) == 'Joined: 2 outlines are one cell now (white: chosen by you). It is within 40 pixels of the picture\'s edge and left out while the edge box is ticked. Undo brings the pieces back.' : clean(hooks.editHint.text)
+            hooks.undoBtn.doClick(); hooks.undoBtn.doClick()
+        }
+        close(hooks); imp.close()
+        println 'PASS: a cell joined at the picture\'s edge while the edge box is ticked is said to be left out'
     }
 
     if ('walk' in parts) {
@@ -381,31 +436,40 @@ try {
     if ('blind' in parts) {
         def imp = recording('blindjoin.tif', 23); imp.show()
         def hooks = start(imp)
-        File loadFile = writeZip(new File(work, 'files/cells.zip'), [['L1.roi', named(oval(B), 'L1')]])
-        String cId, wId, lId
+        // L1 a cell of its own; L2 a small piece beside A, side by side with it
+        File loadFile = writeZip(new File(work, 'files/cells.zip'), [['L1.roi', named(oval(B), 'L1')], ['L2.roi', named(new Roi(69, 66, 3, 8), 'L2')]])
+        String cId, wId, lId, aId
         onUI {
             assert hooks.steps.blind && !hooks.responseSeen()
             hooks.proposals.addAll([suggestionOf(C1, 1, true), suggestionOf(C2, 1, true), suggestionOf(oval(A), 1, true)] + WEDGES.collect { suggestionOf(it, 1, true) }); hooks.refresh(true)
             hooks.acceptAll()
             cId = hooks.joinOutlines([cellAt(hooks, 60, 260), cellAt(hooks, 80, 260)]).id
-            Map got = hooks.loadOutlines(loadFile); assert got.added == 1
+            aId = idOf(hooks, cellAt(hooks, A[0], A[1]))
+            Map got = hooks.loadOutlines(loadFile); assert got.added == 2 : got
             lId = idOf(hooks, cellAt(hooks, B[0], B[1]))
+            // the loaded piece joined into the larger cell chosen blind: the cell keeps its ID, and part of it came from the file
+            int i = (0..<manager.getCount()).find { idOf(hooks, manager.getRoi(it)) == aId }, j = (0..<manager.getCount()).find { manager.getRoi(it).contains(70, 70) && idOf(hooks, manager.getRoi(it)) != aId }
+            manager.setSelectedIndexes([i, j] as int[]); hooks.joinBtn.doClick()
+            String said = clean(hooks.editHint.text)
+            assert said.startsWith('Joined: 2 outlines are one cell now (white: checked by you). It is recorded as carried over from the file cells.zip, as a piece of it was: never as chosen blind.') && said.endsWith('Undo brings the pieces back.') : said
+            assert hooks.carriedIn(hooks.cellRois())[aId] == 'the file cells.zip' && cellAt(hooks, 70, 70) != null && idOf(hooks, cellAt(hooks, 70, 70)) == aId
             assert !hooks.responseSeen() && hooks.trace.vals == null && hooks.steps.blind : 'Joining and loading show nothing of the response'
         }
         measure(hooks)
         Map chosen = chosenOf(hooks)
         assert chosen[cId] == 'blind (frames 1-10)' : 'A join while choosing blind is chosen blind: ' + chosen[cId]
         assert chosen[lId] == 'carried over from the file cells.zip' : 'A loaded cell is carried over from its file: ' + chosen[lId]
-        assert registryOf(hooks)[lId].Selection_basis == 'Carried over from the file cells.zip'
+        assert chosen[aId] == 'carried over from the file cells.zip' : 'A cell joined from a loaded piece is carried over from its file, never chosen blind: ' + chosen[aId]
+        assert registryOf(hooks)[lId].Selection_basis == 'Carried over from the file cells.zip' && registryOf(hooks)[aId].with { Selection_basis == 'Carried over from the file cells.zip' && Chosen_how == 'joined' }
         String record = text(hooks, '_what_was_done.txt')
-        assert record.contains('Carried over: the outline of 1 of the 6 cells was carried over from the file cells.zip. It was not chosen on this recording and is never counted as chosen blind.') : record.readLines().findAll { it.contains('Carried') }
+        assert record.contains('Carried over: the outlines of 2 of the 6 cells were carried over from the file cells.zip. They were not chosen on this recording and are never counted as chosen blind.') : record.readLines().findAll { it.contains('Carried') }
         // after the response was shown a join is not blind
         onUI { hooks.reveal(); wId = hooks.joinOutlines(WEDGES.collect { w -> cellAt(hooks, centre(w)[0], centre(w)[1]) }).id }
         measure(hooks)
         chosen = chosenOf(hooks)
-        assert chosen[wId] == 'after the response was shown' && chosen[cId] == 'blind (frames 1-10)' && chosen[lId] == 'carried over from the file cells.zip' : chosen
+        assert chosen[wId] == 'after the response was shown' && chosen[cId] == 'blind (frames 1-10)' && chosen[lId] == 'carried over from the file cells.zip' && chosen[aId] == chosen[lId] : chosen
         close(hooks); imp.close()
-        println 'PASS: joining and loading keep blind choosing blind; a join while blind is chosen blind and one after the response is not; a loaded cell is carried over from its file, never chosen blind'
+        println 'PASS: joining and loading keep blind choosing blind; a join while blind is chosen blind and one after the response is not; a loaded cell, and a cell joined from a loaded piece, are carried over from the file, never chosen blind'
     }
 
     if ('load' in parts) {
@@ -452,9 +516,27 @@ try {
             hooks.loadSaid(hooks.loadOutlines(empty)); assert clean(hooks.editHint.text) == 'Not loaded: empty.zip holds no outlines.'
             hooks.setOutlineChooser { -> null }; int n = manager.getCount(); hooks.loadBtn.doClick(); assert manager.getCount() == n : 'Cancel in the chooser loads nothing'
             hooks.undoBtn.doClick(); assert held() == before
+            // an outline a person said is not a cell is left out; one sharing 30 to 50 % of its pixels with a cell is counted
+            Map s = suggestionOf(oval([150, 200]), 1); hooks.proposals.add(s); hooks.refresh(true)
+            hooks.checkBtn.doClick(); assert hooks.walk().item.roi.is(s.roi); hooks.notCellBtn.doClick(); if (hooks.walk() != null) hooks.stopCheckBtn.doClick()
+            assert hooks.refused.values().count { !it.replaced && it.was == 'suggestion' } == 1
+            File more = writeZip(new File(work, 'files/more.zip'), [['M1.roi', named(oval([150, 200]), 'M1')], ['M2.roi', named(new OvalRoi(60, 61, 18, 18), 'M2')]])
+            Map gotMore = hooks.loadOutlines(more)
+            assert gotMore.added == 1 && gotMore.skipped == 0 && gotMore.notCells == 1 && gotMore.overlapping == 1 && gotMore.refused == 0 : gotMore
+            hooks.loadSaid(gotMore)
+            assert clean(hooks.editHint.text) == 'Loaded from more.zip: 1 added as cells not yet checked (yellow), 0 skipped, 1 not added because you said it is not a cell (with "not cells" shown, a click on it takes that back), 0 refused. 1 of those added overlaps another cell by 30 to 50 % of the smaller of the two: Check one by one shows it. They are recorded as carried over from the file, never as chosen blind. Undo takes the whole load back.' : clean(hooks.editHint.text)
+            hooks.undoBtn.doClick(); hooks.undoBtn.doClick(); hooks.proposals.removeAll { it.is(s) }; hooks.refresh(true)
+            assert held() == before && hooks.refused.isEmpty()
+            // Undo puts back where an outline came from: a cell removed, the same outline loaded, both undone: the cell is its own again
+            String aId = idOf(hooks, cellAt(hooks, A[0], A[1]))
+            hooks.cellEdits.remove([(0..<manager.getCount()).find { idOf(hooks, manager.getRoi(it)) == aId }]); hooks.refresh(true)
+            File same = new File(work, 'files/same.roi'); same.bytes = RoiEncoder.saveAsByteArray(oval(A))
+            assert hooks.loadOutlines(same).added == 1 && hooks.carriedIn(hooks.cellRois())[aId] == 'the file same.roi'
+            hooks.undoBtn.doClick(); hooks.undoBtn.doClick()
+            assert held() == before && !hooks.carriedIn(hooks.cellRois()).containsKey(aId) && hooks.stateOf(cellAt(hooks, A[0], A[1]), hooks.carriedIn(hooks.cellRois())).how == 'drawn by hand' : 'After Undo the cell is its own again'
             hooks.loadOutlines(zip)
         }
-        println 'PASS: Load outlines adds a file\'s outlines as cells not yet checked, "loaded from" the file, with their names; skips outlines that mostly cover a cell; refuses outlines outside the picture, lines and broken entries; says the numbers; one Undo takes it back'
+        println 'PASS: Load outlines adds a file\'s outlines as cells not yet checked, "loaded from" the file, with their names; skips outlines that mostly cover a cell or an outline said not to be a cell; refuses outlines outside the picture, lines and broken entries; says the numbers; one Undo takes it back, with where the outlines came from'
 
         // measured: carried over from the file; a loaded cell kept one by one is checked, and still carried over
         onUI { hooks.checkBtn.doClick(); hooks.keepBtn.doClick(); hooks.stopCheckBtn.doClick() }
@@ -463,13 +545,39 @@ try {
         List loaded = reg.values().findAll { it.Chosen_how == 'loaded from cells.zip' }
         assert loaded.size() == 4 && loaded.every { it.Selection_basis == 'Carried over from the file cells.zip' } && loaded.count { it.Checked_by_person == 'true' } == 1 && loaded.count { it.Included_in_measurement == 'false' } == 1
         assert text(hooks, '_what_was_done.txt').contains('Carried over: the outlines of 3 of the 5 cells were carried over from the file cells.zip.')
-        // a second sitting: the loaded cells are still carried over from their file
+        // a loaded cell joined with a smaller piece drawn here: it keeps its ID and stays carried over from the file
+        String l2Id
+        onUI {
+            l2Id = idOf(hooks, cellAt(hooks, 150, 330))
+            hooks.steps.colourPic.setRoi(new Roi(159, 326, 3, 8)); hooks.addBtn.doClick()
+            int i = (0..<manager.getCount()).find { idOf(hooks, manager.getRoi(it)) == l2Id }, j = (0..<manager.getCount()).find { manager.getRoi(it).contains(160, 330) }
+            manager.setSelectedIndexes([i, j] as int[]); hooks.joinBtn.doClick()
+            String said = clean(hooks.editHint.text)
+            assert said.startsWith('Joined: 2 outlines are one cell now (white: checked by you). It is recorded as carried over from the file cells.zip, as a piece of it was: never as chosen blind.') : said
+            assert idOf(hooks, cellAt(hooks, 160, 330)) == l2Id && hooks.chosenHow[l2Id].how == 'joined'
+        }
+        measure(hooks)
+        Map basisThen = registryOf(hooks)[l2Id]
+        assert basisThen.Selection_basis == 'Carried over from the file cells.zip' && basisThen.Chosen_how == 'joined' && basisThen.Checked_by_person == 'true' : basisThen
+        // a second sitting: the loaded cells, and the cell joined from one, are still carried over from their file
         onUI { hooks.writeProgress() }
+        List saved = hooks.progressCsv.getText('UTF-8').readLines().collect { it.split(',', -1) as List }; List head = saved[0]
+        assert saved.drop(1).find { it[head.indexOf('ROI_ID')] == l2Id }.with { it[head.indexOf('Chosen_how')] == 'joined' && it[head.indexOf('Carried_over')] == 'Carried over from the file cells.zip' }
+        assert saved.drop(1).findAll { it[0] == 'cell' && it[head.indexOf('Carried_over')] == '' }.size() == 2 : 'The cells drawn here are not carried over'
         close(hooks)
         hooks = start(imp, [all: true])
-        onUI { hooks.resumeBtn.doClick(); Map carried = hooks.carriedIn(hooks.cellRois()); assert carried.size() == 4 && carried.values().every { it == 'the file cells.zip' } : carried }
+        onUI { hooks.resumeBtn.doClick(); Map carried = hooks.carriedIn(hooks.cellRois()); assert carried.size() == 4 && carried.values().every { it == 'the file cells.zip' } && carried.containsKey(l2Id) : carried }
+        measure(hooks)
+        Map basisNow = registryOf(hooks)[l2Id]
+        assert basisNow.Selection_basis == basisThen.Selection_basis && basisNow.Chosen_how == 'joined' : basisNow
+        assert text(hooks, '_what_was_done.txt').contains('Carried over: the outlines of 3 of the 5 cells were carried over from the file cells.zip.')
+        // the question at a start names a file as a file
+        assert hooks.Outlines.held(['the file cells.zip'] as Set, 1) == 'The ROI Manager holds 1 outline loaded from the file cells.zip.'
+        assert hooks.Outlines.held(['the file cells.zip', 'P3 Run1'] as Set, 3) == 'The ROI Manager holds 3 outlines from other recordings and files.'
+        assert hooks.Outlines.held(['the file a.zip', 'the file b.zip', ''] as Set, 3) == 'The ROI Manager holds 3 outlines from several files or from before.'
+        assert hooks.Outlines.held(['P3 Run1'] as Set, 3) == 'The ROI Manager holds 3 outlines from another recording: P3 Run1.'
         close(hooks); imp.close()
-        println 'PASS: loaded cells are measured as carried over from their file, also after Check one by one and in a second sitting'
+        println 'PASS: loaded cells are measured as carried over from their file, also after Check one by one, when joined with a piece drawn here, and in a second sitting'
     }
 
     if ('width' in parts) {

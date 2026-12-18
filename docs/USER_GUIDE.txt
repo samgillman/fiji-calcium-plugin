@@ -459,22 +459,34 @@ HOW TO USE IT
          piece again takes it out), or select the cells in the ROI Manager; then press "Join".
          With fewer than two selected, Join says how to select them. The joined outline is all the
          pieces together, with gaps of up to 2 pixels between two pieces filled and holes filled.
-         Pieces further apart than that are not joined, and a message says so. The joined cell
-         keeps the name and ID of the largest piece that is a cell (or the ID of the largest
-         suggestion, when none is), is white (chosen by a person) and is recorded as "joined".
-         The other pieces go: a joined suggestion is no longer offered, and a joined cell leaves
-         the list. One Undo brings every piece back as it was. While checking one by one, J does
-         the same for the outline shown (see above).
+         Where the result would still be in parts, two pixels that touch only at a corner are
+         linked by one pixel (a Cellpose outline can itself have such a pixel), and where the
+         nearest pixels of two parts have up to 2 pixels between them off the straight lines (2
+         across and 1 down, say), the pixels of the line between them are filled. Pieces further
+         apart than that are not joined, and the message says how many pixels lie between them
+         where they come closest. The joined cell keeps the name and ID of the largest piece that
+         is a cell (or the ID of the largest suggestion, when none is), is white (checked by a
+         person) and is recorded as "joined". When a piece was carried over (loaded from a file,
+         kept from another recording or drawn before the plugin started), the joined cell is
+         carried over from there too and never counted as chosen blind, and the message says so;
+         when the joined cell is within 40 pixels of the picture's edge while the edge box is
+         ticked, the message says it is left out. The other pieces go: a joined suggestion is no
+         longer offered, and a joined cell leaves the list. One Undo brings every piece back as it
+         was. While checking one by one, J does the same for the outline shown (see above).
        - To load outlines from a file: press "Draw or load", then "Load outlines…", and choose a
          .zip of ImageJ outlines (a RoiSet) or one .roi file. Each outline becomes a yellow cell,
          not yet checked, recorded as "loaded from" the file's name. An outline is skipped when it
          overlaps a cell already there, or an earlier outline of the same file, by more than half
-         of the smaller of the two; one that is not wholly inside the picture, is not an outline
-         of an area or cannot be read is refused. The message says how many were added, skipped
-         and refused. One Undo takes the whole load back. Loading shows nothing of the response,
-         so blind choosing stays blind; but the plugin cannot know how a file's outlines were
-         chosen, so loaded cells are recorded as carried over from that file and never counted as
-         chosen blind (see "Outlines already in the ROI Manager").
+         of the smaller of the two. It is not added when it overlaps an outline you said is not a
+         cell by more than half: that decision stands until you take it back (with "not cells"
+         shown, a click on that outline). One that is not wholly inside the picture, is not an
+         outline of an area or cannot be read is refused. The message says how many were added,
+         skipped, not added and refused, and how many of those added overlap another cell by 30 to
+         50 % of the smaller of the two: look at those with Check one by one. One Undo takes the
+         whole load back, also the note that the cells came from the file. Loading shows nothing
+         of the response, so blind choosing stays blind; but the plugin cannot know how a file's
+         outlines were chosen, so loaded cells are recorded as carried over from that file and
+         never counted as chosen blind (see "Outlines already in the ROI Manager").
        - Accepted cells have WHITE outlines with a thick BLACK outer border, distinct from all
          suggestion colours. Edge cells that are left out still use dashed outlines.
        - To remove a cell: click inside its white outline, then "Remove selected". The selected
@@ -488,7 +500,8 @@ HOW TO USE IT
          To remove a group, select several cells in the ROI Manager and press Remove selected.
        - Your cells are kept on disk as you work, in the results folder:
          <recording>_cells_in_progress.zip (the outlines) and .csv (how each was chosen, whether a
-         person checked it, and the outlines refused). They are written at most every 5 seconds,
+         person checked it, where a cell carried over came from, and the outlines refused). They
+         are written at most every 5 seconds,
          and when the window closes or the recording changes. The next time the plugin starts on the
          same recording, Step 2 offers "Continue where you stopped". Nothing is loaded unless you
          press it; it is one change that Undo takes back. Choosing cells afresh instead keeps the
@@ -895,6 +908,13 @@ started", and Step 4 counts them under Carried over.
 Outlines added with "Load outlines…" in Step 2 are recorded the same way, as carried over from
 the file ("Carried over from the file cells.zip"), also after Check one by one and in a later
 sitting taken up with "Continue where you stopped". Their Chosen_how is "loaded from cells.zip".
+A cell joined from pieces of which one was carried over is carried over too: from where the
+piece that keeps its name and ID came from, or, when that piece was chosen on this recording,
+from where the largest carried-over piece came from. Its Chosen_how is "joined". "Continue where
+you stopped" keeps every carried-over cell carried over from where it came from: the .csv of the
+cells in progress has a column Carried_over with the same words as the cell selection basis. When the plugin asks about
+outlines that were loaded from a file in another window, it names the file ("The ROI Manager
+holds 3 outlines loaded from the file cells.zip.").
 With an empty ROI Manager at the start and the recording left open, every saved file is as before.
 
 "‹ Change recording" asks its own question: Clear outlines and go back, Keep outlines and go back,
