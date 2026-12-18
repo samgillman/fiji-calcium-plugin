@@ -527,14 +527,22 @@ HOW TO USE IT
        - Spots from the ionomycin recording. When the same field was also recorded with
          ionomycin (or KCl), press "Spots from the ionomycin recording…" and choose that
          recording; the file chooser starts in the folder of this recording. The plugin opens it
-         without showing it and marks where it rose: about one small pink dot per living cell,
-         under the Show switch "ionomycin spots" (on as soon as there are spots). The status line
-         then says how many outlines (your cells and the suggestions shown) hold no spot, how
-         many hold two or more, and how many spots lie in no outline; two spots joined as one
-         cell count once. Suggestions hidden by their Show switch are left out of these counts,
-         as Check one by one leaves them out. A ring marks each spot in no outline, and a thin
-         line joins two spots that count as one cell. Moving the mouse over an outline also says
-         how many spots it holds.
+         without showing it and marks where it rose: a small pink dot where a cell rose there,
+         under the Show switch "ionomycin spots" (on as soon as there are spots). Where ionomycin
+         raised nearly every cell, most cells get one (on 14 Dec 2026 Pro 2 capsaicin, 330 of the
+         406 outlines reviewers called a cell); where it raised only some, far fewer do (see
+         Limits below). The status line then says how many outlines (your cells and the
+         suggestions shown) hold no spot, how many hold two or more, and how many spots lie in no
+         outline; two spots joined as one cell count once. Suggestions hidden by their Show
+         switch are left out of these counts, as Check one by one leaves them out. While the edge
+         box is ticked, spots within 40 pixels of the edge are not counted, and a spot that only a
+         suggestion left out at the edge holds is counted apart ("24 lie in no outline, 38 more in
+         suggestions left out at the edge"): a cell drawn around it would be left out as well. On
+         14 Dec 2026 Pro 2 capsaicin, 38 of the 62 spots the line counted in no outline before
+         this rule were such spots. A ring marks each spot in no outline, and a thin line joins
+         two spots that count as one cell. Moving the mouse over an outline also says how many
+         spots it holds. While the spots are being found, Check one by one waits (its button is
+         gray), and while you check one by one, the spots button waits.
            While you choose cells blind, the button asks first. Whether a cell rose in the
            ionomycin recording can go with its response to the test drug (see Limits below), so
            showing the spots ends blind choosing, as showing the response does: the cells you
@@ -554,7 +562,9 @@ HOW TO USE IT
            suggestion shown), the line under the buttons names that neighbour ("your cell 12
            (yellow, not yet checked)" or "the suggestion graded likely a cell", and on which side)
            and draws it dashed pink. "Join as proposed (P)" or the key P joins the two, as one
-           step that Undo takes back, and the joined cell is then the outline shown. Any other key
+           step that Undo takes back, and the joined cell is then the outline shown. The registry
+           records it as joined as the ionomycin spots proposed (Checked_how), and
+           ..._what_was_done.txt says how many measured cells hold such a join. Any other key
            (K, N, R, S, J) leaves them apart; nothing is joined without P. It is a weak hint, and
            the line says so each time. On 14 Dec 2026 FSK + NGF Pro 2 capsaicin, judged against the
            cells that Claude agents (not people) reviewed outline by outline on 17 Dec 2026: of the
@@ -566,7 +576,12 @@ HOW TO USE IT
            only while there are spots.
            "Next spot in no outline" zooms to each spot that no outline holds, the strongest
            first, one press each, so that you can draw the cell there (Oval or Freehand, then t).
-           The first press says how many spots lie in no outline and how many outlines there are.
+           Spots in suggestions left out at the edge are skipped. The first press says how many
+           spots lie in no outline and how many outlines there are. While the edge box is ticked,
+           a spot less than 64 pixels from the edge (the 40-pixel margin and 24 pixels, about the
+           radius of a cell: the median over Sam's 60 hand-marked cells of Pro 2 is 23.5 pixels)
+           is said to be so: a cell drawn there is left out if it comes within 40 pixels of the
+           edge.
            On a dim recording many spots in no outline are not cells: stop when they no longer
            look like cells. Drawing a cell does not start the count again. After the last one the
            picture shows what it showed before.
@@ -638,8 +653,9 @@ In the results folder, in a subfolder named after the recording:
                                                   carried over, drawn before the plugin started, added
                                                   in the ROI Manager), Suggestion_grade,
                                                   Checked_by_person (true/false), Checked_how (clicked,
-                                                  drawn, kept one by one, redrawn or reshaped, joined)
-                                                  and Shape_changed (redrawn or joined); when there
+                                                  drawn, kept one by one, redrawn or reshaped, joined,
+                                                  joined as the ionomycin spots proposed) and
+                                                  Shape_changed (redrawn or joined); when there
                                                   were ionomycin spots, last Ionomycin_spots: the
                                                   spots in each cell (two spots joined as one cell
                                                   count once).
@@ -791,13 +807,18 @@ All of it uses Fiji's ordinary commands; the same steps can be done by hand from
                        (magenta)); the plugin then looks for the cells that are only visible when
                        they respond, by itself. Every cell is recorded as chosen blind, or as added (or reshaped)
                        after the response was shown, or after the ionomycin spots were shown when they
-                       ended blind choosing (..._cells_chosen_blind_or_after_response.csv). When
-                       Step 4 finishes it gives % responding for all cells first, then for each group. Only
-                       the blind group is free of selection on the response: the response picture can add
-                       dim cells that respond, never dim cells that do not. A further line gives the % among
-                       quiet cells (required rise 30 % or less), and a switch leaves out the cells whose
-                       corrected fluorescence went below zero. All of it is saved in
-                       ..._percent_responding_<analysis>.csv. A response must hold for 2 samples in a row.
+                       ended blind choosing (..._cells_chosen_blind_or_after_response.csv). Cells you
+                       chose on All frames before turning to Before response are not counted as chosen
+                       blind, and in a sitting that started with the response in magenta no cell is.
+                       In Step 4 the row "Added after the response was shown" holds every cell not
+                       chosen blind: also those added after the ionomycin spots were shown or on the
+                       all-frames picture. When Step 4 finishes it gives % responding for all cells
+                       first, then for each group. Only the blind group is free of selection on the
+                       response: the response picture can add dim cells that respond, never dim cells
+                       that do not. A further line gives the % among quiet cells (required rise 30 % or
+                       less), and a switch leaves out the cells whose corrected fluorescence went below
+                       zero. All of it is saved in ..._percent_responding_<analysis>.csv. A response
+                       must hold for 2 samples in a row.
   Grades               responds = the outline rises on its own at the stimulus (more than 0.5 gray levels,
                        1.25 times its surroundings, and 5 % of its own brightness), also when part of it
                        is very bright; likely = dim, even, clearly brighter than its surroundings;
@@ -987,9 +1008,10 @@ it. Outlines you draw or have taken are never flagged. The 7 pixels were set at 
 per pixel; a recording with another square pixel size in micrometres gets the same width in
 micrometres, and one without a size in micrometres gets 7 pixels. On the 13 recordings of 18 Nov
 2026 the thinnest of the 996 cells the reviewers chose had a radius of 9.9 pixels (median 20.2), and
-of the 3759 suggestions they were shown, 110 graded likely or unsure were under 7: they took none of
+of the 2967 suggestions they were shown (3759 in all; the 792 within 40 pixels of the edge were
+hidden from them), 72 graded likely or unsure were under 7 (110 of all 3759), and they took none of
 them. On the eight dishes of 14 Dec 2026, 42 of 3017 suggestions are flagged (2 to 15 per dish), and
-the thinnest of the 60 cells marked by hand on Pro 2 capsaicin has a radius of 16.6 pixels.
+the thinnest of the 60 cells marked by hand on Pro 2 capsaicin has a radius of 15.8 pixels.
 "Check one by one" is the way to look through them: each outline taken together is yellow until a
 person keeps, redraws or refuses it, and the registry records which cells a person checked. The
 grades only order the work; the person has the final word on every cell that is measured.
