@@ -3,7 +3,9 @@
 // switch left out, as Check one by one leaves them out), Check one by one with the doubtful outlines first, Next spot in no
 // outline (the strongest first, numbered on when a cell is drawn), the join proposals, recordings that are refused (another
 // field, the recording itself, too little memory), spots from the frames that rose most (doubtful-first off), what Measure and
-// save writes, and a later measurement without spots (the earlier list removed, and said). While cells are chosen blind the
+// save writes, and a later measurement without spots (the earlier list removed, and said). A spot in a suggestion left out at
+// the edge is counted apart and skipped by Next spot; one near the edge is said to be so. Check one by one waits while the spots
+// are found, and a join taken with P is recorded as such. While cells are chosen blind the
 // button asks first, and the spots end blind choosing: cells added afterwards are not counted as blind, in this sitting and
 // in the next one. For the same outlines the raw, background and corrected tables are the same with and without spots, and
 // the registry only gains its last column. Driven through the whole plugin on small synthetic recordings; no window is shown.
@@ -183,8 +185,31 @@ try {
         List joins = hooks.spotJoins()
         assert joins.size() == 1 && joins[0].empty.getBounds() == glass.getBounds() && joins[0].full.getBounds() == outline(CELLS[7]).getBounds() : joins.collect { [it.empty.getBounds(), it.full.getBounds()] }
         assert hooks.proposals.size() == 8 && manager.getCount() == 4 : 'Nothing was added, removed or joined because of the spots'
+        // a spot in a suggestion left out at the edge (the edge box ticked) lies in no outline on offer, but a cell drawn there
+        // would be left out too: the status line counts it apart, it gets no ring, and Next spot skips it
+        Map atEdge = suggestion(outline(CELLS[10]), 1) + [edge: true]
+        hooks.proposals.add(atEdge); hooks.refresh(true)
+        assert hooks.edgeBox.selected && clean(hooks.status.text).contains('2 of 8 outlines hold none, 1 two or more; 3 lie in no outline, 1 more in a suggestion left out at the edge') : clean(hooks.status.text)
+        assert hooks.steps.colourPic.getOverlay().toArray().count { it instanceof OvalRoi && it.strokeColor == Spots.MARK && it.fillColor == null } == 3 : 'No ring around the spot in the suggestion left out'
+        // and a spot closer to the edge than the margin and a cell's reach is said to be so (the reach raised to 40 px here: the
+        // spots on cells 8 and 9 lie 70 px from the bottom edge)
+        Spots.CELL_REACH = 40
+        List edgeSeen = (1..3).collect { hooks.nextSpotBtn.doClick(); clean(hooks.spotsLine.text) }
+        Spots.CELL_REACH = 24
+        assert edgeSeen[0].startsWith('Spot 1 of 3 in no outline') && edgeSeen[0].contains('There are 3 spots in no outline and 8 outlines; the spot in a suggestion left out at the edge is skipped. On a dim recording') : edgeSeen[0]
+        List edgeAt = edgeSeen.collect { def at = (it =~ /at x (\d+), y (\d+)/); [at[0][1] as int, at[0][2] as int] }
+        assert edgeAt as Set == [CELLS[6], CELLS[8], CELLS[9]] as Set : 'The spot in the suggestion left out is skipped: ' + edgeAt
+        String nearNote = " It lies 70 px from the picture's edge: a cell drawn there is left out if it comes within 40 px of the edge (the edge box is ticked)."
+        edgeSeen.eachWithIndex { String visit, int i -> assert visit.contains(nearNote) == (edgeAt[i] in [CELLS[8], CELLS[9]]) && (edgeAt[i] != CELLS[6] || !visit.contains("It lies")) : visit }
+        hooks.nextSpotBtn.doClick()
+        assert clean(hooks.spotsLine.text).startsWith('That was the last of the 3 spots in no outline') : clean(hooks.spotsLine.text)
+        // the box unticked: the suggestion is on offer, and its spot lies in it
+        hooks.edgeBox.doClick()
+        assert !hooks.edgeBox.selected && clean(hooks.status.text).contains('2 of 9 outlines hold none, 1 two or more; 3 lie in no outline') && !clean(hooks.status.text).contains('left out at the edge') : clean(hooks.status.text)
+        hooks.edgeBox.doClick(); hooks.proposals.remove(atEdge); hooks.refresh(true)
+        assert hooks.edgeBox.selected && clean(hooks.status.text).contains('2 of 8 outlines hold none, 1 two or more; 4 lie in no outline') && !clean(hooks.status.text).contains('left out at the edge') : clean(hooks.status.text)
     }
-    println 'PASS: the spots are found and shown (Show switch on), counted in the status line, doubtful outlines come first in Check one by one, Next spot in no outline visits each, a join is proposed, nothing is changed'
+    println 'PASS: the spots are found and shown (Show switch on), counted in the status line, doubtful outlines come first in Check one by one, Next spot in no outline visits each, a join is proposed, nothing is changed; a spot in a suggestion left out at the edge is counted apart and skipped, and one near the edge is said to be so'
 
     // another field: refused with the reason, and the spots there were stay
     next = recording('other.tif', 40, 20, 0, 0, 3L, true)
@@ -192,7 +217,7 @@ try {
     onUI {
         String line = clean(hooks.spotsLine.text)
         assert line.startsWith('No spots from other.tif: its first 10 frames do not show the same field as this recording') && line.endsWith('The spots from ionomycin.tif stay.') : line
-        assert hooks.spots().is(spots)
+        assert hooks.spots().is(spots) && hooks.checkBtn.enabled : 'Refused: Check one by one can be pressed again'
     }
     // the recording the cells are chosen on, chosen as its own ionomycin recording: refused before it is opened
     chosenPath = drugFile.path
@@ -209,7 +234,7 @@ try {
     onUI {
         String line = clean(hooks.spotsLine.text).replace('&gt;', '>').replace('&amp;', '&')
         assert line.startsWith('No spots from other.tif: Fiji has too little memory to open it beside this recording (') && line.contains(' MB; Edit > Options > Memory & Threads).') && line.endsWith('The spots from ionomycin.tif stay.') : line
-        assert hooks.spots().is(spots) && hooks.spotsBtn.enabled
+        assert hooks.spots().is(spots) && hooks.spotsBtn.enabled && hooks.checkBtn.enabled
     }
     Spots.open = { String path -> next }
     println 'PASS: a recording of another field is refused with its reason, and one Fiji has too little memory for is named so; the spots there were stay'
@@ -223,7 +248,8 @@ try {
     List rows = table(hooks, '_ionomycin_spots.csv')
     assert rows[0] == ['Spot', 'x', 'y', 'score', 'joined_with'] && rows.size() == 12 && rows.drop(1).every { it[4] == '' }
     String record = file(hooks, '_what_was_done.txt').text
-    assert record.contains('Ionomycin spots: 11 spots from ionomycin.tif (40 frames)') && record.contains('Ionomycin spots in the measured cells (joined spots count once): 0 of the 4 cells hold none and 0 two or more; 7 lie in no cell') && record.contains('can go with its response to the test drug') && !record.contains('say nothing') : record.readLines().findAll { it.startsWith('Ionomycin') }
+    assert record.contains('Ionomycin spots: 11 spots from ionomycin.tif (40 frames)') && record.contains('Ionomycin spots in the measured cells (joined spots count once): 0 of the 4 cells hold none and 0 two or more; 7 lie in no cell') && record.contains('can go with its response to the test drug') && !record.contains('say nothing') &&
+        record.contains('No cell was added or removed because of them, and no cell holds a join they proposed. The spots: drug_ionomycin_spots.csv') : record.readLines().findAll { it.startsWith('Ionomycin') }
     assert record.readLines().any { it.startsWith('Ionomycin spots were shown while the cells were chosen: first at ') && it.contains(', with 4 outlines held then.') && !it.contains('ended blind choosing') } : record.readLines().findAll { it.startsWith('Ionomycin') }
     println 'PASS: Measure and save writes the spots and their count in each cell; for the same outlines the raw, background and corrected tables are byte for byte the same'
 
@@ -279,7 +305,7 @@ try {
     findSpots(blind)
     onUI {
         assert blind.spots() != null && blind.spotsEndedBlind() && !blind.responseSeen() && blind.steps.blind : 'The spots end blind choosing; the picture stays blind and the response is not shown'
-        assert clean(blind.spotsLine.text).contains('Whether a cell rose there can go with its response to the test drug, so showing them ended blind choosing.')
+        assert clean(blind.spotsLine.text).contains('Whether a cell rose there can go with its response to the test drug, so cells added or reshaped since they were shown are not counted as chosen blind.') : clean(blind.spotsLine.text)
         assert blind.basisFor(blind.cellRois()) == blind.steps.blindBasis() : 'The cells held then are still chosen blind'
         blind.steps.colourPic.setRoi(outline(CELLS[5], 14)); blind.addBtn.doClick()            // a cell drawn after the spots were shown
         assert blind.basisFor(blind.cellRois()) == 'Picture of frames 1-10 (before the response), not blind: the ionomycin spots had been shown before these outlines were final' : blind.basisFor(blind.cellRois())
@@ -333,7 +359,22 @@ try {
         assert clean(walker.walkLine.text).contains('P joins as the ionomycin spots propose, and there are no spots.') && manager.getCount() == 4 : clean(walker.walkLine.text)
         walker.stopCheckBtn.doClick()
     }
-    findSpots(walker)
+    // while the spots are found Check one by one waits (they would arrive in the middle of the walk); once found, it can be pressed
+    def opening = new java.util.concurrent.CountDownLatch(1), goOn = new java.util.concurrent.CountDownLatch(1)
+    WalkSpots.open = { String path -> opening.countDown(); goOn.await(60, TimeUnit.SECONDS); recording('ionomycin.tif', 40, 20, 2, 1, 2L) }
+    onUI { walker.spotsBtn.doClick() }
+    assert opening.await(60, TimeUnit.SECONDS) : 'The ionomycin recording was not opened'
+    onUI {
+        assert !walker.checkBtn.enabled && !walker.spotsBtn.enabled : 'Check one by one waits while the spots are found'
+        walker.refresh(true); walker.checkBtn.doClick()
+        assert !walker.checkBtn.enabled && walker.walk() == null : 'Nothing starts the walk meanwhile'
+    }
+    goOn.countDown()
+    long finding = System.nanoTime() + TimeUnit.SECONDS.toNanos(120); boolean waiting = true
+    while (waiting && System.nanoTime() < finding) { Thread.sleep(50); onUI { waiting = !walker.spotsBtn.isEnabled() } }
+    assert !waiting : 'Finding the spots did not finish'
+    onUI { assert walker.spots() != null && walker.checkBtn.enabled : 'Found: Check one by one can be pressed again' }
+    WalkSpots.open = { String path -> recording('ionomycin.tif', 40, 20, 2, 1, 2L) }
     // the narrowest the window can be (its card's least width): Join as proposed (P) fits the row it is in
     def narrowest = { int least = 0; onUI { def find; find = { java.awt.Container c -> c.getComponents().each { if (it instanceof JScrollPane && least == 0) { it.validate(); least = it.getViewport().getView().getMinimumSize().width as int }; if (it instanceof java.awt.Container) find(it) } }; find(walker.frame.getContentPane()) }; least }
     int spotsWide = narrowest()
@@ -388,7 +429,23 @@ try {
         press(KeyEvent.VK_ESCAPE)
         assert walker.walk() == null && walker.spotJoins().size() == 1 && walker.proposals.size() == 8 : 'Nothing was joined without P'
     }
-    println 'PASS: Check one by one names the join the spots propose and draws the neighbour dashed pink; P or its button joins the two as one step of Undo, N, K and J leave them apart; without spots there is no P'
+    // a join taken with P is recorded so: Checked_how "joined as the ionomycin spots proposed" (Chosen_how and Shape_changed
+    // "joined", as for J), and the record says how many measured cells hold such a join
+    onUI {
+        walker.checkBtn.doClick()
+        while (walker.walk().shape.getBounds() != glass.getBounds()) press(KeyEvent.VK_S)
+        press(KeyEvent.VK_P)
+        assert manager.getCount() == 5 && walker.stateOf(cellOn(CELLS[7]), walker.carriedIn(walker.cellRois())).checkedHow == 'joined as the ionomycin spots proposed'
+        press(KeyEvent.VK_ESCAPE)
+        assert walker.walk() == null
+    }
+    measure(walker)
+    List walkerRegistry = fourth.loader.loadClass('CalciumCsv').read(file(walker, '_roi_registry.csv')); List head = walkerRegistry[0]
+    List joinedRows = walkerRegistry.drop(1).findAll { it[head.indexOf('Checked_how')] == 'joined as the ionomycin spots proposed' }
+    assert joinedRows.size() == 1 && joinedRows[0][head.indexOf('Chosen_how')] == 'joined' && joinedRows[0][head.indexOf('Shape_changed')] == 'joined' && joinedRows[0][head.indexOf('Checked_by_person')] == 'true' && joinedRows[0].last() == '1' : walkerRegistry
+    List spotLines = file(walker, '_what_was_done.txt').text.readLines().findAll { it.startsWith('Ionomycin spots in the measured cells') }
+    assert spotLines.size() == 1 && spotLines[0].contains('. No cell was added or removed because of them; 1 cell holds a join they proposed, made by a person pressing P in Check one by one (Checked_how "joined as the ionomycin spots proposed"). The spots: ') : spotLines
+    println 'PASS: Check one by one names the join the spots propose and draws the neighbour dashed pink; P or its button joins the two as one step of Undo, N, K and J leave them apart; without spots there is no P; it waits while the spots are found; a join taken with P is recorded as such'
     onUI { walker.changeRecording(0) }
     assert appeared.isEmpty() : 'A window appeared: ' + appeared
 } catch (Throwable t) {

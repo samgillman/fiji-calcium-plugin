@@ -82,7 +82,13 @@ def measure = { hooks ->
     long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(120); boolean busy = true
     while (busy && System.nanoTime() < end) { Thread.sleep(50); onUI { busy = !hooks.go.isEnabled() } }
     assert !busy : 'Measure and save did not finish'
-    File dir = hooks.outDir; ['_gray_values_raw.csv', '_background_next_to_each_cell.csv', '_gray_values_background_corrected_native.csv'].collect { new File(dir, dir.name + it).getText('UTF-8') }
+    File dir = hooks.outDir
+    // the tables as text, and the pictures saved with them (the colour picture, with the cells outlined, and the check pictures)
+    // as digests of their bytes
+    ['_gray_values_raw.csv', '_background_next_to_each_cell.csv', '_gray_values_background_corrected_native.csv'].collect { new File(dir, dir.name + it).getText('UTF-8') } +
+        ['_picture_colour.tif', '_picture_colour_cells_outlined.png', '_cells_and_background_areas.png', '_picture_all_frames.tif'].collect { String ending ->
+            File f = new File(dir, dir.name + ending); assert f.isFile() : 'Measure and save wrote no ' + f.name
+            ending + ' ' + java.security.MessageDigest.getInstance('SHA-256').digest(f.bytes).encodeHex().toString() }
 }
 def waitFor = { String what, Closure ready -> long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(30); boolean ok = false
     while (!ok && System.nanoTime() < end) { onUI { ok = ready() }; if (!ok) Thread.sleep(25) }; assert ok : 'Timed out waiting for ' + what }
@@ -111,7 +117,7 @@ try {
         assert violetOnes.size() == 2 && violetOnes.every { it.getStroke().getDashArray() != null } && violetOnes*.bounds as Set == [stripLikely.bounds, stripUnsure.bounds] as Set
         assert drawn.count { it.strokeColor == new Color(255, 70, 70) } == 1 : 'the very bright thin outline is drawn red, as before'
         String why = clean(hooks.evidenceText(sug[3]))
-        assert why.startsWith('Suggestion: thin strip (the reviewers of the 13 recordings of 18 Nov 2026 took none of 110 such outlines)') && why.contains('The widest circle that fits inside has a radius of 3.0 pixels, under 7: Accept likely and Accept unsure too leave it out. Graded likely a cell') : why
+        assert why.startsWith('Suggestion: thin strip (the reviewers of the 13 recordings of 18 Nov 2026 took none of the 72 such outlines they were shown)') && why.contains('The widest circle that fits inside has a radius of 3.0 pixels, under 7: Accept likely and Accept unsure too leave it out. Graded likely a cell') : why
         assert clean(hooks.hoverAt(40, 253)).contains('thin strip') : 'the hover says why'
         assert hooks.openItems().count { it.kind == 'suggestion' && it.p?.strip } == 2 : 'Check one by one goes through the thin strips too'
         // a click hides and shows them; the line under the switches names them
@@ -164,7 +170,7 @@ try {
     def grayPainted = paint(hooks)
     assert grayPainted.width > 300 && appeared.isEmpty()
     List<String> tablesGray = measure(hooks)
-    assert tablesGray == tablesColour : 'The same cells give the same tables with the gray picture on'
+    assert tablesGray == tablesColour : 'The same cells give the same tables and the same saved pictures with the gray picture on'
     // Step 4 (the page and the Fiji window) takes a picture of the colour picture when it opens: with the gray picture on it
     // gets the colours, and Step 2 goes on showing gray. Lit pixels: not black; gray: red, green and blue alike.
     def lookOf = { java.awt.image.BufferedImage im -> int gray = 0, green = 0, lit = 0
@@ -205,7 +211,7 @@ try {
         assert steps.found && !steps.grayLook && lutAt(picture, 2, 255) == [0, 255, 0] && active(picture) == '111' : 'the response view is in colour'
     }
     assert appeared.isEmpty() : 'No window may be shown: ' + appeared
-    println 'PASS: the gray picture shows the frames before the response on a square-root scale to 24 gray levels times the scale, stays blind, changes no table, Step 4 gets the colours, and it gives way to the colours'
+    println 'PASS: the gray picture shows the frames before the response on a square-root scale to 24 gray levels times the scale, stays blind, changes no table and no saved picture, Step 4 gets the colours, and it gives way to the colours'
 
     if (earlierPlugin) {
         onUI { hooks.changeRecording(0) }

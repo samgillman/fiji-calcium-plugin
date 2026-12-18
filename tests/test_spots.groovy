@@ -1,4 +1,4 @@
-// Ionomycin spots: a second recording of the same field marks about one spot per cell. The field check (same field, shift up to
+// Ionomycin spots: a second recording of the same field marks a spot on each cell that rose there. The field check (same field, shift up to
 // 10 px taken off, a different field or a larger shift refused), the frames of the rise, the rule scaled to the noise (a dim
 // copy gives the same spots), the dip rule that joins two spots of one cell, the refusals (the recording itself or a copy of it,
 // no rise with or without fading, movement, a slow drift), the counts inside outlines, the join proposals, the table of spots
@@ -122,6 +122,11 @@ Roi empty = oval(cells[3][0], cells[3][1]); assert s.countIn(empty) == 0
 def free = s.outside(outlines + [both, pairOutline, empty], 0)
 assert free.size() == 1 && Math.hypot(s.centre(free[0])[0] - responding[0][0], s.centre(free[0])[1] - responding[0][1]) <= 3 : free
 assert s.outside(outlines + [both, pairOutline, empty], 400).isEmpty() : 'spots near the edge are not listed while the edge is left out'
+// a spot in no outline on offer, but inside a suggestion left out at the edge: heldBy names it, in the order given, and no other
+Roi leftOut = oval(responding[0][0], responding[0][1], 20)
+assert s.heldBy(free, [leftOut]) == free && s.heldBy(free, [empty]).isEmpty() && s.heldBy([], [leftOut]).isEmpty()
+List all = (0..<s.groups).collect { it }
+assert s.heldBy(all, outlines + [leftOut]) == all.findAll { g -> (outlines + [leftOut]).any { s.groupsIn(it).contains(g) } } && s.heldBy(all.reverse(), [both, pairOutline]) == all.reverse().findAll { g -> s.groupsIn(both).contains(g) || s.groupsIn(pairOutline).contains(g) }
 int[] t = s.tally(40); assert t[0] == s.count && t[2] == s.groups && t[1] <= t[0] && t[3] <= t[2]
 // an outline without a spot touching exactly one outline with a spot: one proposal; touching two: none
 Roi a = new OvalRoi(100, 100, 30, 30), b = new OvalRoi(131, 100, 30, 30), c = new OvalRoi(69, 100, 30, 30), d = new OvalRoi(200, 200, 30, 30)
@@ -129,7 +134,7 @@ assert Spots.joinProposals([a, b, d] as Roi[], [0, 1, 1] as int[], w, h) == [[em
 assert Spots.joinProposals([a, b, c] as Roi[], [0, 1, 1] as int[], w, h).isEmpty() : 'touches two neighbours with a spot'
 assert Spots.joinProposals([a, b, c] as Roi[], [0, 1, 0] as int[], w, h) == [[empty: 0, full: 1]] : 'the outline on the left touches only an outline without a spot'
 assert Spots.joinProposals([a, d] as Roi[], [0, 1] as int[], w, h).isEmpty() : 'far apart'
-println 'PASS: spots counted inside outlines (one, two, none), the spot in no outline found, and a join proposed only for an outline without a spot that touches exactly one with a spot'
+println 'PASS: spots counted inside outlines (one, two, none), the spot in no outline found (and named when a suggestion left out at the edge holds it), and a join proposed only for an outline without a spot that touches exactly one with a spot'
 
 // the table and the record
 def rows = s.rows()

@@ -100,9 +100,10 @@ class CalciumSteps {
     // Thin strips (see insideRadius): a suggestion inside which no circle of THIN_STRIP_RADIUS pixels or more fits is flagged. It
     // is shown and can be clicked, but Accept likely and Accept unsure too never take it. Set at THIN_STRIP_SET_AT_UM micrometres
     // per pixel. On the 13 recordings of 18 Nov 2026 the thinnest of the 996 cells the reviewers chose has a radius of 9.9 pixels
-    // (median 20.2); of the 3759 suggestions they saw, 110 graded likely (50) or unsure (60) are under 7 and they took none; 10 of
+    // (median 20.2); of the 2967 suggestions they were shown (3759 in all; the 792 within 40 px of the edge were hidden), 72
+    // graded likely or unsure are under 7 (110 of the 3759: 50 likely, 60 unsure) and they took none; 10 of
     // the 110 lie on one of the 706 audited cells of four recordings, as a piece of it (152 to 294 of its 433 to 2071 pixels). On 14
-    // Dec 2026 the 60 cells marked by hand on Pro 2 capsaicin have a radius of 16.6 or more; 42 of the 3017 suggestions of the
+    // Dec 2026 the 60 cells marked by hand on Pro 2 capsaicin have a radius of 15.8 or more; 42 of the 3017 suggestions of the
     // eight dishes are flagged. On Pro 1 capsaicin none of its 3 holds a spot that brightens with ionomycin. On Pro 2 capsaicin one
     // of its 5 does (graded likely, radius 4.5, the spot at x 672, y 299) with the two recordings aligned as phase correlation
     // finds them (no shift), though not at a shift of 4 and 2 pixels: the merge from the least clipped picture cut that cell into
@@ -2863,6 +2864,11 @@ class CalciumSpots {
     static final String ITSELF = 'it is this recording itself, so its spots would show the response to the test drug; choose the ionomycin (or KCl) recording of the same field'
     /** The colour of the spots on the picture, used for nothing else there. */
     static final Color MARK = new Color(255, 64, 160)
+    /** Next spot in no outline says so when a spot lies closer to the picture's border than the edge margin and this many
+     *  pixels: a cell drawn around it may come within the margin, and is then left out while the edge box is ticked. About the
+     *  radius of the widest circle inside a cell: the median over the 60 cells Sam marked by hand on 14 Dec 2026 Pro 2
+     *  capsaicin is 23.5 px (CalciumSteps.insideRadius). Only what Next spot says depends on it; tests may change it. */
+    static int CELL_REACH = 24
     /** Opens a recording without showing it (tests replace it): Bio-Formats as the plugin opens recordings (gray, XYCZT), or
      *  ImageJ for a TIFF and when Bio-Formats is not there. Returns null when nothing opened. */
     static Closure<ImagePlus> open = { String path -> openQuietly(path) }
@@ -3159,6 +3165,15 @@ class CalciumSpots {
         for (int g = 0; g < groups; g++) if (!held[g] && !(margin > 0 && near[g])) out.add(g)
         return out
     }
+    /** Of the groups among, in their order, those that one of the outlines holds. For the suggestions left out at the picture's
+     *  edge: a spot in one of them is in no outline on offer, but a cell drawn around it would be left out as well. */
+    List<Integer> heldBy(List<Integer> among, List<Roi> outlines) {
+        Set<Integer> inside = new HashSet<Integer>()
+        for (Roi r : outlines) inside.addAll(groupsIn(r))
+        List<Integer> out = new ArrayList<Integer>()
+        for (Integer g : among) if (inside.contains(g)) out.add(g)
+        return out
+    }
     /** Where a group is: the mean of its spots, [x, y]. */
     double[] centre(int g) {
         double sx = 0d, sy = 0d; int k = 0
@@ -3273,7 +3288,7 @@ class CalciumSpots {
     }
     /** What the spots cannot say. */
     static String limits() {
-        return 'Limits: the spots come from another recording than the test drug, but whether a cell rose there can go with its response to the test drug, in either direction: in 14 Dec 2026 FSK + NGF Control 2, 8 of the 15 capsaicin responders held a spot and 20 of the 199 other cells; in Pro 2, 10 of the 19 responders within 60 s and 196 of the 256 others. So the spots are not blind to the response: shown while cells are chosen blind, they end blind choosing as the response does. A cell gets no spot when it did not rise in that recording (dead, not loaded with dye, or already high, for example from the test drug) or rose at other frames than most cells; one long cell can show two spots; a spot on very bright debris is not a cell. Spots only help: no outline was added, removed or joined because of them.'
+        return 'Limits: the spots come from another recording than the test drug, but whether a cell rose there can go with its response to the test drug, in either direction: in 14 Dec 2026 FSK + NGF Control 2, 8 of the 15 capsaicin responders held a spot and 20 of the 199 other cells; in Pro 2, 10 of the 19 responders within 60 s and 196 of the 256 others. So the spots are not blind to the response: shown while cells are chosen blind, they end blind choosing as the response does. A cell gets no spot when it did not rise in that recording (dead, not loaded with dye, or already high, for example from the test drug) or rose at other frames than most cells; one long cell can show two spots; a spot on very bright debris is not a cell. Spots only help: no outline is added or removed because of them, and a join they propose is made only when a person presses P.'
     }
 }
 
@@ -8383,9 +8398,10 @@ def outDir = new File(outRoot, base)
 def GRADE_TEXT = ["responds on its own", "likely a cell", "unsure", "very bright: probably precipitate"]
 // likely, unsure and very bright: share on audited cells with the grading of 2026.11.20.20 (71 %, 31 %, 12 % of 505, 225 and 209 blind outlines on four recordings)
 def GRADE_SHARE = ["about 8 in 10 such outlines were real cells in tests", "about 7 in 10 such outlines were real cells in tests", "about 3 in 10 such outlines were real cells in tests", "about 1 in 10 such outlines were real cells in tests"]
-// thin strips: of the 3759 suggestions shown on the 13 recordings of 18 Nov 2026, 110 likely or unsure ones were this thin, and
-// the reviewers took none of them as a cell
-def STRIP_SHARE = "the reviewers of the 13 recordings of 18 Nov 2026 took none of 110 such outlines"
+// thin strips: on the 13 recordings of 18 Nov 2026 the reviewers were shown 2967 suggestions (3759 in all; the 792 within 40 px
+// of the edge were hidden from them); 72 of those shown, graded likely or unsure, were this thin (110 of the 3759), and the
+// reviewers took none of them as a cell
+def STRIP_SHARE = "the reviewers of the 13 recordings of 18 Nov 2026 took none of the 72 such outlines they were shown"
 def CYAN = new Color(0, 220, 255), GREY = new Color(205, 205, 205), RED = new Color(255, 70, 70), BLUE = new Color(40, 150, 255)
 def DASH = new java.awt.BasicStroke(1f, java.awt.BasicStroke.CAP_BUTT, java.awt.BasicStroke.JOIN_MITER, 10f, [4f, 4f] as float[], 0f)
 def DOTS = new java.awt.BasicStroke(1f, java.awt.BasicStroke.CAP_BUTT, java.awt.BasicStroke.JOIN_MITER, 10f, [1.5f, 3f] as float[], 0f)   // outlines looked at and refused
@@ -8399,6 +8415,9 @@ def DASHDOT = new java.awt.BasicStroke(1.5f, java.awt.BasicStroke.CAP_BUTT, java
 // cell and 5 would have joined two cells (CalciumSpots.joinProposals has the measure on 493 Cellpose outlines).
 def PROPOSED = new java.awt.BasicStroke(2f, java.awt.BasicStroke.CAP_BUTT, java.awt.BasicStroke.JOIN_MITER, 10f, [5f, 4f] as float[], 0f)
 def PROPOSAL_SHARE = "a weak hint: on 14 Dec 2026 Pro 2 capsaicin, of the 8 proposals on the plugin's suggestions 1 joined two pieces of one cell and 5 would have joined two cells"
+// How the record names a cell joined as the spots proposed, taken with P (Checked_how in the registry); a cell joined again later
+// keeps it, so that the record can say how many measured cells hold such a join.
+def JOINED_AS_PROPOSED = 'joined as the ionomycin spots proposed'
 def small = CalciumTheme.font(), bold = CalciumTheme.font(java.awt.Font.BOLD, 1f)
 def MUTED = CalciumTheme.hex(CalciumTheme.MUTED)
 def lineIcon = { Color c, int width, boolean dashed, boolean filled, java.awt.Stroke stroke = null ->
@@ -8578,22 +8597,23 @@ s2.body.add(javax.swing.Box.createVerticalStrut(4)); s2.body.add(status)
 // Your cells: what can be pressed on one line, how clicks and the edge are treated on the next (the counts above say how
 // many are left out at the edge). Drawing by hand and loading from a file open under them.
 s2.body.add(row(removeBtn, joinBtn, undoBtn, moreBtn)); s2.body.add(row(removeMode, javax.swing.Box.createHorizontalStrut(8), edgeBox)); s2.body.add(editHint); s2.body.add(moreRows)
-// Ionomycin spots: the ionomycin (or KCl) recording of this same field marks about one spot per cell (CalciumSpots). They are
-// counted in every outline, so that outlines with no spot or with two or more can be checked first, and a spot that no outline
-// holds points to a cell without one. They only help: nothing is added, removed or joined because of them. Whether a cell rose
-// there can go with its response to the test drug, so showing them while choosing blind ends blind choosing (asked first).
+// Ionomycin spots: the ionomycin (or KCl) recording of this same field marks a spot where a cell rose there (CalciumSpots). They
+// are counted in every outline, so that outlines with no spot or with two or more can be checked first, and a spot that no
+// outline holds points to a cell without one. They only help: nothing is added or removed because of them, and a join they
+// propose is made only on P. Whether a cell rose there can go with its response to the test drug, so showing them while
+// choosing blind ends blind choosing (asked first).
 def spots = null                      // the CalciumSpots found, or null
-boolean spotsBusy = false             // while a recording is opened and its spots are found
+boolean spotsBusy = false             // while a recording is opened and its spots are found (Check one by one waits)
 Set<Integer> spotsShown = new HashSet<Integer>(); java.awt.Rectangle spotView = null   // Next spot in no outline: the spots shown, and the view to go back to
 String spotsSeen = null               // when spots were first shown in this sitting (or in the sitting continued), or null
 int spotsSeenCells = 0                // how many outlines the ROI Manager held then (-1: shown in the sitting continued, not known)
 boolean spotsEndedBlind = false       // showing them ended blind choosing: cells added or reshaped since are not blind
 String spotsKey = null                // the outlines held when they ended blind choosing (as measuredKey gives them)
 def spotsBtn = btn("Spots from the ionomycin recording…")
-spotsBtn.setToolTipText("<html>Opens the ionomycin (or KCl) recording of this same field and marks where it rose: about one spot per cell.<br>Outlines with no spot or with two or more, and spots in no outline, are then easy to find. Nothing changes because of them.<br>Whether a cell rose there can go with its response to the test drug: while you choose blind, it asks first.</html>")
+spotsBtn.setToolTipText("<html>Opens the ionomycin (or KCl) recording of this same field and marks where it rose: a spot on each cell that rose there.<br>Outlines with no spot or with two or more, and spots in no outline, are then easy to find. Nothing changes because of them.<br>Whether a cell rose there can go with its response to the test drug: while you choose blind, it asks first.</html>")
 def spotsLine = note(""); spotsLine.setVisible(false)
 def nextSpotBtn = btn("Next spot in no outline"); nextSpotBtn.setEnabled(false)
-nextSpotBtn.setToolTipText("<html>Shows the next spot that no cell and no suggestion on the picture holds, enlarged, the strongest first:<br>draw around the cell there, if there is one. After the last one the picture shows what it showed before.</html>")
+nextSpotBtn.setToolTipText("<html>Shows the next spot that no cell and no suggestion on the picture holds, enlarged, the strongest first:<br>draw around the cell there, if there is one. Spots in suggestions left out at the edge are skipped.<br>After the last one the picture shows what it showed before.</html>")
 def spotsFirstBox = box("Check doubtful outlines first", true)
 spotsFirstBox.setToolTipText("<html>Check one by one shows the outlines with no spot or with two or more first,<br>then the others. Ticked when the spots are found, unless they mark fewer than half the outlines.</html>")
 def spotsRow = row(nextSpotBtn, spotsFirstBox); spotsRow.setVisible(false)
@@ -8764,8 +8784,12 @@ def basisFor = { Roi[] all ->
     }
     // the outlines changed after the response, or after the ionomycin spots ended blind choosing: not blind
     String now = responseSeen || spotsEndedBlind ? measuredKey(all) : null
+    // choosing blind while holding outlines chosen outside blind choosing on these frames (on all frames before it began or
+    // between two blind stretches, or in another sitting): not every outline is blind, and the line says how many are
+    int outside = !responseSeen && !spotsEndedBlind && blindCellKeys == null ? (all.count { notBlindKeys.contains(cellKey(it)) && !carried.containsKey(CalciumMeasurement.idFor(it)) } as int) : 0
     ((responseSeen && now != blindKey) ? 'Picture of frames ' + steps.blindFirst + '-' + steps.blindLast + ' (before the response), not blind: the response had been shown before these outlines were final' :
         (spotsEndedBlind && now != spotsKey) ? 'Picture of frames ' + steps.blindFirst + '-' + steps.blindLast + ' (before the response), not blind: the ionomycin spots had been shown before these outlines were final' :
+        outside > 0 ? steps.blindBasis() + ' for ' + (all.length - outside - carried.size()) + ' of the ' + all.length + ' outlines; ' + outside + ' chosen outside blind choosing on these frames (on all frames or in another sitting)' :
         steps.blindBasis()) + kept
 }
 // Step 4 opens as a page in the browser, served from this computer by the plugin. The Fiji window does the same analysis
@@ -8846,17 +8870,27 @@ def shownKind = { p -> !hiddenKinds.contains(kindOf(p)) }
  *  the cells on the picture were chosen, and the window asks to measure again. */
 def choiceKey = { Roi[] all -> Map carried = carriedIn(all)
     CalciumInstaller.digest(all.collect { Roi c -> Map st = stateOf(c, carried); CalciumOutlines.idOf(c) + '=' + st.how + '|' + st.grade + '|' + (st.checked == true) + '|' + st.checkedHow + '|' + st.shape }.join('\n').getBytes('UTF-8')) }
+/** The ionomycin spots that no outline holds (groups: spots joined by the dip rule count once). free: those that no outline in
+ *  the ROI Manager and no suggestion shown holds, and while the edge box is ticked, not those within its margin nor those that a
+ *  suggestion left out at the edge holds. atEdge: those last ones, counted apart: a cell drawn there would be left out too
+ *  (on 14 Dec 2026 Pro 2 capsaicin, 38 of the 62 spots the status line counted in no outline before they were set apart). */
+def spotsOutside = { Roi[] all, List<Roi> shown ->
+    boolean cut = edgeBox.isSelected()
+    List<Integer> free = spots.outside((all as List<Roi>) + shown, cut ? CalciumSteps.EDGE_MARGIN : 0)
+    List<Integer> atEdge = cut ? spots.heldBy(free, proposals.findAll { it.edge }.collect { it.roi as Roi }) : []
+    [free: free - atEdge, atEdge: atEdge]
+}
 /** The ionomycin spots in the outlines: how many of the cells (those left out at the edge not counted) and of the suggestions
  *  on offer and shown hold no spot, and how many two or more (spots joined by the dip rule count once), and the spots that no
- *  outline holds (while the edge box is ticked, not those within its margin). A suggestion hidden by its Show switch counts
- *  as Check one by one counts it: not at all. Null while there are no spots. */
+ *  outline holds and those that only a suggestion left out at the edge holds (spotsOutside). A suggestion hidden by its Show
+ *  switch counts as Check one by one counts it: not at all. Null while there are no spots. */
 def spotTally = { Roi[] all, Roi[] cells, List left ->
     if (spots == null) return null
     List<Roi> shown = left.findAll { shownKind(it) }.collect { it.roi as Roi }
     List<Roi> outlines = (cells as List<Roi>) + shown
     List<Integer> counts = outlines.collect { Roi r -> spots.countIn(r) as Integer }
-    List free = spots.outside((all as List<Roi>) + shown, edgeBox.isSelected() ? CalciumSteps.EDGE_MARGIN : 0)
-    [outlines: outlines.size(), none: counts.count { it == 0 } as int, many: counts.count { it >= 2 } as int, free: free]
+    Map outside = spotsOutside(all, shown)
+    [outlines: outlines.size(), none: counts.count { it == 0 } as int, many: counts.count { it >= 2 } as int, free: outside.free, atEdge: outside.atEdge]
 }
 /** The outlines no person has decided on, in the order Check one by one shows them: the measured cells nobody looked at one
  *  by one, and the suggestions on the picture. Rows of about 200 pixels, left to right and then right to left, so that the
@@ -8952,7 +8986,7 @@ def refresh = { boolean force ->
         int nStrips = left.count { it.strip == true } as int
         int edgeSug = edgeBox.isSelected() ? (proposals.count { it.edge } as int) : 0
         status.setText("<html><b>Cells chosen: " + cells.length + "</b>" + (openCells > 0 ? " &nbsp;(" + openCells + " not yet checked)" : "") + (edgeCells.length > 0 ? " &nbsp;(+" + edgeCells.length + " at the edge, left out)" : "") + (none > 0 ? " &nbsp;(" + none + " without background)" : "") + (proposals.size() > 0 ? "<br><font color='" + MUTED + "'>Suggestions left: " + nLikely + " likely, " + left.count { it.grade == 2 && it.strip != true } + " unsure, " + left.count { it.grade == 3 } + " very bright (precipitate?)" + (nStrips > 0 ? ", " + nStrips + " thin strip" + (nStrips == 1 ? "" : "s") : "") + (edgeSug > 0 ? "; " + edgeSug + " at the edge not shown" : "") + "</font>" : "") +
-            (spotCount != null ? "<br><font color='" + MUTED + "'>Ionomycin spots (joined spots count once): " + spotCount.none + " of " + spotCount.outlines + (spotCount.outlines == 1 ? " outline holds" : " outlines hold") + " none, " + spotCount.many + " two or more; " + (spotCount.free as List).size() + ((spotCount.free as List).size() == 1 ? " lies" : " lie") + " in no outline</font>" : "") + "</html>")
+            (spotCount != null ? "<br><font color='" + MUTED + "'>Ionomycin spots (joined spots count once): " + spotCount.none + " of " + spotCount.outlines + (spotCount.outlines == 1 ? " outline holds" : " outlines hold") + " none, " + spotCount.many + " two or more; " + (spotCount.free as List).size() + ((spotCount.free as List).size() == 1 ? " lies" : " lie") + " in no outline" + ((spotCount.atEdge as List).isEmpty() ? "" : ", " + (spotCount.atEdge as List).size() + ((spotCount.atEdge as List).size() == 1 ? " more in a suggestion" : " more in suggestions") + " left out at the edge") + "</font>" : "") + "</html>")
         s2.setSummary(cells.length + (cells.length == 1 ? " cell chosen" : " cells chosen")); s2.setDone(cells.length > 0 && !s2.expanded)
         boolean withResponse = !steps.blind && steps.found && selectionBasis.startsWith('Response')
         int nUnsure = left.count { it.grade == 2 && it.strip != true && !(edgeBox.isSelected() && it.edge) } as int
@@ -8965,7 +8999,7 @@ def refresh = { boolean force ->
         // Check one by one: the outlines no person has decided on. With none left, the same button goes through every cell again.
         try {
             checkBtn.setText(openOutlines > 0 ? "Check one by one (" + openOutlines + ")" : "Check every cell again (" + cells.length + ")")
-            checkBtn.setEnabled(!walking && !detecting && (openOutlines > 0 || cells.length > 0))
+            checkBtn.setEnabled(!walking && !detecting && !spotsBusy && (openOutlines > 0 || cells.length > 0))   // (not while spots are found: they change the order, and P)
             uncheckedLine.setText("<html>" + (openCells > 0 ? openCells + (openCells == 1 ? " cell" : " cells") + " not yet checked: the tables will say first pass." : "") + "</html>")
             boolean fitted = legendFit(openCells > 0, !refusedHere().isEmpty(), nStrips > 0, spots != null)
             nextSpotBtn.setEnabled(!walking && spotCount != null && !(spotCount.free as List).isEmpty()); spotsBtn.setEnabled(!walking && !spotsBusy)
@@ -9041,10 +9075,13 @@ def blindFramesView = { boolean gray ->
             if (picture == null) { showView(currentView(), CalciumSteps.closed(steps.movie) ? CalciumSteps.CLOSED : 'Could not make the picture of the frames before the response: ' + problem); return }
             // Blind choosing starts again. If the response has not been shown, the cells added from now on are blind again; the
             // ones added in between are remembered as not blind. Once the response or the ionomycin spots have been seen,
-            // nothing added is blind.
+            // nothing added is blind. A sitting that has not chosen blind before (it started on All frames, or with the response
+            // in magenta) holds cells chosen on those pictures: they are not blind either.
             if (!responseSeen && spotsSeen == null && blindCellKeys != null) { notBlindKeys = (cellRois().collect { cellKey(it) } as Set) - blindCellKeys; blindCellKeys = null }
+            if (steps.blindLast == 0) notBlindKeys.addAll(cellRois().collect { cellKey(it) })
             steps.showColour(); steps.startBlind(range[0], range[1], picture)
             if (spotsSeen != null && blindCellKeys == null) { spotsKey = measuredKey(cellRois()); endBlindChoosing(); spotsEndedBlind = true }   // the ionomycin spots were seen: nothing added from now on is blind
+            else if (responseSeen && blindCellKeys == null) endBlindChoosing()   // the response was shown from the start: the same
             // suggestions made with the response (or on all frames) would show it: only blind suggestions stay
             proposals.removeAll { !it.blind }; if (proposals.isEmpty()) suggestBtn.setText("Suggest cells automatically")
             trace.show(null, "Traces are hidden while choosing cells blind", 0, 0); info.setText("<html>&nbsp;</html>")
@@ -9217,13 +9254,13 @@ walkEnd = { String said = null ->
 }
 stopWalk = { -> walkEnd() }
 def walkStart = { ->
-    if (walk != null || detecting) return
+    if (walk != null || detecting || spotsBusy) return   // (while spots are found the button waits: they would arrive in the middle of the walk)
     boolean every = openItems().isEmpty()
     if (openItems(every).isEmpty()) return
     def canvas = steps.colourPic.getCanvas()
     walk = [every: every, done: [] as Set, skipped: [] as Set, shown: [], pos: -1, item: null, shape: null, status: '', hide: false, redraw: false, join: false, view: canvas == null ? null : new java.awt.Rectangle(canvas.getSrcRect())]
     removeMode.setSelected(false); rm.deselect(); joinPicks.clear(); steps.colourPic.deleteRoi()
-    proposedBtn.setVisible(spots != null)   // joins are proposed only from ionomycin spots (which cannot be found while checking)
+    proposedBtn.setVisible(spots != null)   // joins are proposed only from ionomycin spots (which are never found while checking: neither starts while the other runs)
     checkBtn.getParent()?.setVisible(false); walkRows.setVisible(true); frame.refreshContents()
     java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().addKeyEventDispatcher(walkKeys)
     String opening = every ? 'Second pass: every measured cell, one by one.' : null
@@ -9383,14 +9420,17 @@ def joinPlan = { List items ->
     [pieces: pieces, roi: made.roi, area: made.area, closed: made.closed]
 }
 /** Joins as planned. Call it inside a change (cellEdits.change or walkDecide), so that Undo takes it back whole. Returns the
- *  joined cell's ID. The outlines of the pieces are kept aside as replaced, as Redraw keeps the outline it replaces. */
-def joinApply = { Map plan ->
+ *  joined cell's ID. The outlines of the pieces are kept aside as replaced, as Redraw keeps the outline it replaces. proposed:
+ *  the join the ionomycin spots proposed, taken with P; the joined cell is then checked "joined as the ionomycin spots proposed",
+ *  as is a cell joined later from a piece that was. */
+def joinApply = { Map plan, boolean proposed = false ->
     List pieces = plan.pieces as List; List cellsIn = pieces.findAll { it.kind == 'cell' }
     def largest = { List among -> among.inject(null) { Map best, Map one -> best == null || (one.area as int) > (best.area as int) ? one : best } as Map }
     Map keeper = largest(cellsIn ?: pieces)
     String id = keeper.id as String
     Map carried = carriedIn(cellRois())
     Map was = keeper.kind == 'cell' ? stateOf(keeper.roi as Roi, carried) : [grade: gradeName(keeper.p)]
+    boolean asProposed = proposed || cellsIn.any { stateOf(it.roi as Roi, carried).checkedHow == JOINED_AS_PROPOSED }
     boolean notBlind = cellsIn.any { notBlindKeys.contains(cellKey(it.roi as Roi)) }   // a piece added outside blind choosing: the joined cell is not blind either
     // A piece carried over (loaded from a file, kept from another recording, drawn before the plugin started): part of the outline
     // was not chosen on this recording, so the joined cell is carried over from where the keeper came from, or else from where
@@ -9415,7 +9455,7 @@ def joinApply = { Map plan ->
     gone.sort().reverseEach { int i -> rm.delete(i) }
     cellsIn.findAll { !it.is(keeper) }.each { chosenHow.remove(it.id) }
     if (keeper.kind != 'cell') id = addCell(joined) ?: id
-    noteChoice(id, [how: 'joined', grade: was.grade ?: '', checked: true, checkedHow: 'joined', shape: 'joined'] + (origin != null ? [carried: origin] : [:]))
+    noteChoice(id, [how: 'joined', grade: was.grade ?: '', checked: true, checkedHow: asProposed ? JOINED_AS_PROPOSED : 'joined', shape: 'joined'] + (origin != null ? [carried: origin] : [:]))
     if (notBlind && blindCellKeys == null) { Roi now = cellRois().find { CalciumOutlines.idOf(it) == id }; if (now != null) notBlindKeys.add(cellKey(now)) }
     id
 }
@@ -9456,13 +9496,14 @@ def walkJoinArm = { ->
     refresh(true)
 }
 /** The walk's outline and another (a cell's ID or a suggestion's entry) become one cell, as one decision of the walk that Undo
- *  takes back whole; the joined cell is then the outline shown, so that J adds a third piece. [id] or [problem: why not]. */
-def walkJoinWith = { Map item, def other, String label ->
+ *  takes back whole; the joined cell is then the outline shown, so that J adds a third piece. proposed: the join the ionomycin
+ *  spots proposed, taken with P (joinApply records it so). [id] or [problem: why not]. */
+def walkJoinWith = { Map item, def other, String label, boolean proposed = false ->
     Map plan = joinPlan([walkCellId(item) ?: item.p, other])
     if (plan.problem) return [problem: plan.problem]
     String id = null
     def top = cellEdits.history.isEmpty() ? null : cellEdits.history.last()
-    walkDecide(label) { id = joinApply(plan) }
+    walkDecide(label) { id = joinApply(plan, proposed) }
     def after = cellEdits.history.isEmpty() ? null : cellEdits.history.last()
     if (after != null && !after.is(top)) after.walkAlso = ['c:' + id]   // Undo offers the outlines it brings back again
     if (item.kind == 'suggestion') item.cellId = id
@@ -9500,7 +9541,7 @@ def walkProposedJoin = { ->
     Map item = walk.item as Map; Map now = walkStatus(item)
     Map pr = now.roi == null || now.status == 'gone' || now.status == 'refused' ? null : walkProposal(now.roi as Roi)
     if (pr == null) { walkShow(item, spots == null ? 'P joins as the ionomycin spots propose, and there are no spots. J joins this outline with a neighbour you click.' : 'Nothing is proposed to join with this outline: P joins an outline that holds no ionomycin spot with the one outline beside it that holds one.'); return }
-    Map done = walkJoinWith(item, pr.kind == 'cell' ? CalciumOutlines.idOf(pr.roi as Roi) : pr.p, 'join with the proposed neighbour')
+    Map done = walkJoinWith(item, pr.kind == 'cell' ? CalciumOutlines.idOf(pr.roi as Roi) : pr.p, 'join with the proposed neighbour', true)
     if (done.problem) walkShow(item, 'Not joined: ' + done.problem)
 }
 /** A key of the walk. pressed: the key went down (H hides every outline for as long as it is held). True when the key was the walk's. */
@@ -10392,7 +10433,7 @@ def describeSpots = { ->
         (spots.dx == 0 && spots.dy == 0 ? '' : '; that field sits ' + spots.where() + ' of this one, taken off') + '. Pink dots; a ring marks a spot in no outline.' +
         (spots.finder ? '' : ' <b>Its response finder found no response there</b> (' + CalciumInstaller.escape(spots.why ?: '') + '): these are the places that rose most in frames ' + spots.first + '-' + spots.last + ', so many cells may have no spot.') +
         (spotsFew ? ' "Check doubtful outlines first" is off' + (spots.finder ? ': there are fewer spots than half the outlines, so most outlines would come first.' : '.') : '') +
-        ' Whether a cell rose there can go with its response to the test drug' + (spotsEndedBlind ? ', so showing them ended blind choosing.' : '.') + ' Nothing changes because of them.')
+        ' Whether a cell rose there can go with its response to the test drug' + (spotsEndedBlind ? ', so cells added or reshaped since they were shown are not counted as chosen blind.' : '.') + ' Nothing changes because of them.')
 }
 /** True when the two paths name the same file. */
 def sameFile = { String a, String b -> try { new File(a).getCanonicalPath() == new File(b).getCanonicalPath() } catch (Throwable ignored) { a == b } }
@@ -10413,7 +10454,7 @@ spotsBtn.addActionListener({ e ->
         IJ.log(CalciumRelease.NAME + ': Ionomycin spots: none from ' + name + ': ' + CalciumSpots.ITSELF + '.')
         spotsLine.say('<b>No spots</b> from ' + CalciumInstaller.escape(name) + ': ' + CalciumInstaller.escape(CalciumSpots.ITSELF) + '.' + stay); frame.refreshContents(); return
     }
-    spotsBusy = true; spotsBtn.setEnabled(false)
+    spotsBusy = true; spotsBtn.setEnabled(false); checkBtn.setEnabled(false)   // Check one by one waits for the spots
     spotsLine.say('Opening ' + CalciumInstaller.escape(name) + '…'); frame.refreshContents()
     ImageStack here = steps.movie.getStack()
     Thread.start('Calcium ionomycin spots') {
@@ -10429,7 +10470,7 @@ spotsBtn.addActionListener({ e ->
             spotsBusy = false; spotsBtn.setEnabled(walk == null)
             String why = found == null ? problem : found.refused
             IJ.log(CalciumRelease.NAME + ': ' + (found != null ? found.sentence() : 'Ionomycin spots: none from ' + name + ': ' + problem + '.'))
-            if (why != null) { spotsLine.say('<b>No spots</b> from ' + CalciumInstaller.escape(name) + ': ' + CalciumInstaller.escape(why) + '.' + stay); frame.refreshContents(); return }
+            if (why != null) { spotsLine.say('<b>No spots</b> from ' + CalciumInstaller.escape(name) + ': ' + CalciumInstaller.escape(why) + '.' + stay); refresh(true); frame.refreshContents(); return }   // (refresh: Check one by one can be pressed again)
             spots = found; spotsShown.clear(); spotView = null
             if (spotsSeen == null) {        // first shown in this sitting: said in the record, and the end of blind choosing
                 spotsSeen = 'at ' + new java.text.SimpleDateFormat('HH:mm:ss').format(new Date()); spotsSeenCells = cellRois().length
@@ -10450,13 +10491,13 @@ nextSpotBtn.addActionListener({ e ->
     if (spots == null || walk != null) return
     def sp = splitCells(); Roi[] all = (Roi[]) sp.all
     List<Roi> shown = unusedProposals(all).findAll { shownKind(it) }.collect { it.roi as Roi }
-    List<Integer> free = spots.outside((all as List<Roi>) + shown, edgeBox.isSelected() ? CalciumSteps.EDGE_MARGIN : 0)
+    Map outside = spotsOutside(all, shown); List<Integer> free = outside.free as List<Integer>; int atEdge = (outside.atEdge as List).size()
     free.sort { a, b -> spots.strength(b as int) <=> spots.strength(a as int) ?: (a as int) <=> (b as int) }
     def canvas = steps.colourPic.getCanvas()
     List<Integer> unseen = free.findAll { !spotsShown.contains(it) }
     if (unseen.isEmpty()) {
         if (canvas != null && spotView != null) { canvas.setSourceRect(spotView); canvas.repaint() }
-        spotsLine.say(spotsShown.isEmpty() ? 'Every spot lies in an outline.' : 'That was the last of the ' + spotsShown.size() + ' spots in no outline; the picture shows what it showed before. Press again to start over.')
+        spotsLine.say(spotsShown.isEmpty() ? 'Every spot lies in an outline' + (atEdge > 0 ? ' or in a suggestion left out at the edge' : '') + '.' : 'That was the last of the ' + spotsShown.size() + ' spots in no outline; the picture shows what it showed before. Press again to start over.')
         spotsShown.clear(); spotView = null; return
     }
     Integer next = unseen[0]
@@ -10466,8 +10507,13 @@ nextSpotBtn.addActionListener({ e ->
     walkView(new ij.gui.OvalRoi((int) Math.round(c[0]) - 10, (int) Math.round(c[1]) - 10, 20, 20))
     // numbered from the first one shown, so that drawing a cell around one does not start the count again
     int k = spotsShown.size(), of = k + unseen.size() - 1, outlines = ((Roi[]) sp.cells).length + shown.size()
+    // near the band at the picture's edge, a cell drawn around the spot may reach into it: said, so that "Not added" is no surprise
+    // (measured as CalciumSpots.outside measures the margin)
+    int fromEdge = (int) Math.round([c[0], c[1], spots.width - c[0], spots.height - c[1]].min() as double)
+    boolean nearBand = edgeBox.isSelected() && fromEdge < CalciumSteps.EDGE_MARGIN + CalciumSpots.CELL_REACH
     spotsLine.say('<b>Spot ' + k + ' of ' + of + ' in no outline</b> (the strongest first), ringed, at x ' + Math.round(c[0]) + ', y ' + Math.round(c[1]) + ': draw around the cell there and press <b>t</b>, if there is one.' +
-        (k == 1 ? ' There ' + (free.size() == 1 ? 'is 1 spot' : 'are ' + free.size() + ' spots') + ' in no outline and ' + outlines + (outlines == 1 ? ' outline' : ' outlines') + '. On a dim recording many spots in no outline are not cells: stop when they no longer look like cells.' : ''))
+        (nearBand ? ' It lies ' + fromEdge + ' px from the picture\'s edge: a cell drawn there is left out if it comes within ' + CalciumSteps.EDGE_MARGIN + ' px of the edge (the edge box is ticked).' : '') +
+        (k == 1 ? ' There ' + (free.size() == 1 ? 'is 1 spot' : 'are ' + free.size() + ' spots') + ' in no outline and ' + outlines + (outlines == 1 ? ' outline' : ' outlines') + (atEdge == 1 ? '; the spot in a suggestion left out at the edge is skipped' : atEdge > 1 ? '; the ' + atEdge + ' spots in suggestions left out at the edge are skipped' : '') + '. On a dim recording many spots in no outline are not cells: stop when they no longer look like cells.' : ''))
 } as java.awt.event.ActionListener)
 /** Proposals to join two outlines, for the person to decide on: a cell or a suggestion on the picture that holds no ionomycin
  *  spot and touches exactly one outline that holds one. A list of [empty: outline, full: outline], in the order of the cells and
@@ -10599,7 +10645,7 @@ go.addActionListener({ e ->
             steps.log.removeAll { it.startsWith('Checked by a person:') || it.startsWith('Looked at and refused:') }
             List<String> openIds = names.findAll { chosenByCell[it]?.checked != true } as List<String>
             steps.notChecked = openIds as Set<String>
-            if (openIds.isEmpty()) steps.say('Checked by a person: all ' + cells.length + ' measured cells (each one clicked, drawn, redrawn' + (names.any { chosenByCell[it]?.checkedHow == 'joined' } ? ', joined' : '') + ' or kept one by one).')
+            if (openIds.isEmpty()) steps.say('Checked by a person: all ' + cells.length + ' measured cells (each one clicked, drawn, redrawn' + (names.any { (chosenByCell[it]?.checkedHow ?: '').startsWith('joined') } ? ', joined' : '') + ' or kept one by one).')
             else {
                 Map<String, Integer> byHow = [:]; openIds.each { String how = chosenByCell[it].how ?: 'chosen'; byHow[how] = (byHow[how] ?: 0) + 1 }
                 boolean one = openIds.size() == 1
@@ -10617,16 +10663,23 @@ go.addActionListener({ e ->
             // with the response to the test drug) and how many the measured cells hold.
             steps.log.removeAll { it.startsWith('Ionomycin spots') }
             File spotsCsv = new File(outDir, base + '_ionomycin_spots.csv')
+            // (no measured cell chosen blind: the spots were shown before any cell was chosen blind, or every such cell has changed)
+            int keptBlind = chosenBlind == null ? 0 : (chosenBlind.values().count { it == true } as int)
             if (measuredSpotsSeen != null) steps.say('Ionomycin spots were shown while the cells were chosen: first ' + measuredSpotsSeen + (measuredSpotsCells < 0 ? '.' : ', with ' + measuredSpotsCells + (measuredSpotsCells == 1 ? ' outline' : ' outlines') + ' held then.') +
-                (measuredSpotsEndedBlind ? ' Showing them ended blind choosing: the cells held then and unchanged since count as chosen blind, cells added or reshaped afterwards do not.' : '') +
+                (!measuredSpotsEndedBlind ? '' : keptBlind > 0 ? ' Showing them ended blind choosing: the cells held then and unchanged since count as chosen blind, cells added or reshaped afterwards do not.' :
+                    ' No measured cell counts as chosen blind: cells added or reshaped once they had been shown never do, and none was chosen blind before then and left unchanged.') +
                 (refusedAfterSpots > 0 ? ' Afterwards ' + refusedAfterSpots + (refusedAfterSpots == 1 ? ' outline was' : ' outlines were') + ' looked at one by one and refused.' : '') +
                 ' Whether a cell rose in that recording can go with its response to the test drug, so what was decided while they were shown was not blind to it.')
             if (measuredSpots != null) {
                 steps.say(measuredSpots.sentence())
                 int noSpot = names.count { (spotsByCell[it] as int) == 0 } as int, twoOrMore = names.count { (spotsByCell[it] as int) >= 2 } as int
                 int away = measuredSpots.outside(sp.all as List<Roi>, measuredExcludeEdges ? CalciumSteps.EDGE_MARGIN : 0).size()
+                // a join the spots proposed is made only by a person pressing P: the record says how many measured cells hold one
+                int asProposed = names.count { chosenByCell[it]?.checkedHow == JOINED_AS_PROPOSED } as int
                 steps.say('Ionomycin spots in the measured cells (joined spots count once): ' + noSpot + ' of the ' + cells.length + ' cells hold none and ' + twoOrMore + ' two or more; ' + away + (away == 1 ? ' lies' : ' lie') + ' in no cell' +
-                    (measuredExcludeEdges ? ' (spots within ' + CalciumSteps.EDGE_MARGIN + ' px of the edge not counted)' : '') + '. No cell was added, removed or joined because of them. The spots: ' + spotsCsv.getName() + '; the count in each cell: the last column of ' + base + '_roi_registry.csv (Ionomycin_spots).')
+                    (measuredExcludeEdges ? ' (spots within ' + CalciumSteps.EDGE_MARGIN + ' px of the edge not counted)' : '') + '. No cell was added or removed because of them' +
+                    (asProposed > 0 ? '; ' + asProposed + (asProposed == 1 ? ' cell holds a join' : ' cells hold a join') + ' they proposed, made by a person pressing P in Check one by one (Checked_how "' + JOINED_AS_PROPOSED + '")' : ', and no cell holds a join they proposed') +
+                    '. The spots: ' + spotsCsv.getName() + '; the count in each cell: the last column of ' + base + '_roi_registry.csv (Ionomycin_spots).')
             }
             // a list of spots from an earlier measurement would no longer belong to these tables: it is removed, and said so
             final boolean spotsDropped = measuredSpots == null && spotsCsv.isFile()

@@ -6,6 +6,8 @@
 //   tables     for the same outlines the raw, background and corrected tables are identical before and after
 //   progress   the cells in progress are written, offered at the next start, and loaded only when asked
 //   blind      checking one by one shows nothing of the response; blind choosing continued in a second sitting stays blind
+//   allfirst   a sitting that starts on All frames (or with the response in magenta) and turns to Before response: the cells
+//              chosen before are not counted as chosen blind (after magenta, nothing is)
 //   before     (only with -Dcalcium.test.before=<an earlier plugin file>, e.g. the one on main) the same outlines measured by that
 //              plugin and by this one give byte-identical raw, background and corrected tables, and the same ROI_sha256
 // -Dcalcium.test.parts=together,walk,... runs only those parts.
@@ -21,7 +23,7 @@ import java.util.zip.ZipFile
 
 String pluginPath = System.getProperty('calcium.test.plugin') ?: 'scripts/Plugins/Calcium Imaging/Calcium_Cells_Step_By_Step.groovy'
 String earlierPlugin = System.getProperty('calcium.test.before')
-List<String> parts = System.getProperty('calcium.test.parts') ? System.getProperty('calcium.test.parts').split(',')*.trim() : ['main', 'progress', 'blind'] + (earlierPlugin ? ['before'] : [])
+List<String> parts = System.getProperty('calcium.test.parts') ? System.getProperty('calcium.test.parts').split(',')*.trim() : ['main', 'progress', 'blind', 'allfirst'] + (earlierPlugin ? ['before'] : [])
 def onUI = { Closure c -> SwingUtilities.invokeAndWait(c as Runnable) }
 def clean = { s -> s == null ? '' : s.toString().replaceAll('<[^>]+>', ' ').replaceAll('&nbsp;', ' ').replaceAll('\\s+', ' ').trim() }
 def work = new File(System.getProperty('calcium.test.work') ?: 'build/test-output/check-one-by-one').absoluteFile; work.deleteDir(); work.mkdirs()
@@ -60,7 +62,7 @@ def start = { ImagePlus imp, Map options = [:] ->
     List asked = []
     def Start = loader.loadClass('CalciumStartDialog')
     Start.metaClass.static.ask = { List labels, String pre, String folder, String fromDisk = null ->
-        [recording: labels.find { it.contains(':  ' + imp.title + '   (') }, look: false, blind: options.all != true, folder: work.path, file: null] }
+        [recording: labels.find { it.contains(':  ' + imp.title + '   (') }, look: options.look == true, blind: options.all != true, folder: work.path, file: null] }
     Start.metaClass.static.askBlindFrames = { def steps -> (options.frames ?: [1, 10]) as int[] }
     def Outlines = loader.loadClass('CalciumOutlines')
     Outlines.metaClass.static.ask = { java.awt.Component parent, String title, String text, List choices -> asked << [title: title, text: text, choices: choices]; options.reply != null ? choices.indexOf(options.reply.call(title, text)) : -1 }
@@ -424,6 +426,53 @@ try {
         assert record.contains('Chosen blind or later: 0 of the ' + (cellsThen + 2) + ' cells were chosen blind on frames 1-8') : record.readLines().findAll { it.contains('Chosen blind') }
         close(hooks); imp.close()
         println 'PASS: checking one by one keeps blind choosing blind; a second sitting on the same frames stays blind; after the response was shown, or on other frames, nothing more is counted as blind'
+    }
+    if ('allfirst' in parts) {
+        // A sitting that starts on All frames and turns to Before response: the cells chosen on all frames were not chosen blind,
+        // the cell added from then on was. Started with the response in magenta, nothing chosen in the sitting is blind.
+        def blindNow = { hooks -> long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(60); boolean ready = false
+            while (!ready && System.nanoTime() < end) { Thread.sleep(25); onUI { ready = hooks.steps.blind && hooks.viewBaselineBtn.enabled } }
+            assert ready : 'The picture of the frames before the response was not made' }
+        onUI { manager.reset() }
+        def imp = recording('allfirst.tif', 15); imp.show()
+        def a = start(imp, [all: true]); def hooks = a.hooks; hooks.Outlines = a.Outlines
+        onUI {
+            assert !hooks.steps.blind && hooks.steps.blindLast == 0 && !hooks.responseSeen()
+            hooks.proposals.addAll(CELLS.take(3).collect { suggestion(it, 1) }); hooks.refresh(true)
+            assert hooks.acceptAll() == 3
+            hooks.viewBaselineBtn.doClick()
+        }
+        blindNow(hooks)
+        onUI {
+            assert hooks.basisFor(hooks.cellRois()) == 'Before the response, blind (frames 1-10) for 0 of the 3 outlines; 3 chosen outside blind choosing on these frames (on all frames or in another sitting)' : hooks.basisFor(hooks.cellRois())
+            hooks.steps.colourPic.setRoi(outline(CELLS[4])); hooks.addBtn.doClick()
+            assert manager.getCount() == 4
+        }
+        measure(hooks)
+        String record = text(hooks, '_what_was_done.txt')
+        assert record.contains('Chosen blind or later: 1 of the 4 cells were chosen blind on frames 1-10 and are unchanged since; 3 were added or reshaped after the response was shown') : record.readLines().findAll { it.contains('blind') }
+        assert record.contains('Cell selection basis: Before the response, blind (frames 1-10) for 1 of the 4 outlines; 3 chosen outside blind choosing on these frames (on all frames or in another sitting).') : record.readLines().findAll { it.contains('basis') }
+        Map chosen = table(hooks, '_cells_chosen_blind_or_after_response.csv').drop(1).collectEntries { [it[0], it[1]] }
+        assert chosen.values().count { it == 'blind (frames 1-10)' } == 1 && chosen.values().count { it == 'after the response was shown' } == 3 && chosen[idAt(hooks, CELLS[4])] == 'blind (frames 1-10)' : chosen
+        close(hooks); imp.close()
+        // the response shown in magenta from the start: turning to Before response makes nothing blind
+        onUI { manager.reset() }
+        def magenta = recording('magentafirst.tif', 16); magenta.show()
+        def b = start(magenta, [all: true, look: true]); hooks = b.hooks; hooks.Outlines = b.Outlines
+        onUI {
+            assert hooks.responseSeen() && !hooks.steps.blind : 'The response is shown from the start'
+            hooks.proposals.addAll(CELLS.take(3).collect { suggestion(it, 1) }); hooks.refresh(true)
+            assert hooks.acceptAll() == 3
+            hooks.viewBaselineBtn.doClick()
+        }
+        blindNow(hooks)
+        onUI { hooks.steps.colourPic.setRoi(outline(CELLS[4])); hooks.addBtn.doClick(); assert manager.getCount() == 4 }
+        measure(hooks)
+        record = text(hooks, '_what_was_done.txt')
+        assert record.contains('Chosen blind or later: 0 of the 4 cells were chosen blind on frames 1-10 and are unchanged since; 4 were added or reshaped after the response was shown') : record.readLines().findAll { it.contains('blind') }
+        assert record.contains('Cell selection basis: Picture of frames 1-10 (before the response), not blind: the response had been shown before these outlines were final.') : record.readLines().findAll { it.contains('basis') }
+        close(hooks); magenta.close(); onUI { manager.reset() }
+        println 'PASS: a sitting that starts on All frames and turns to blind counts only the cells added once blind as chosen blind; started with the response in magenta, it counts none'
     }
     if ('before' in parts) {
         // The same hand-drawn outlines on the same recording, measured by the earlier plugin and by this one.
