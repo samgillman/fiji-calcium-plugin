@@ -181,9 +181,18 @@ try {
         int colsOpening = switchesWhole('At the opening width')
         layOut(1000, 420)                                                    // a wide window: three columns again, one row fewer
         assert switchesWhole('In a wide window') == 3 && !pane.horizontalScrollBar.visible
-        int least = (hooks.root.minimumSize.width as int) + (pane.verticalScrollBar.preferredSize.width as int)
-        layOut(least, 420)                                                   // the narrowest window that shows every row of controls whole
-        assert !pane.horizontalScrollBar.visible && hooks.root.preferredSize.width <= pane.viewport.width : 'At its least width the window scrolls sideways: ' + sideways()
+        // The narrowest window that shows every row of controls whole: as wide as the widest row asks for, plus what the window puts
+        // around the rows (the bar at the side and, on Windows, the frame's own borders: 16 px that the first form of this check
+        // left out, so it set the window 16 px too narrow there). Narrower than that, the window scrolls sideways by design.
+        int aroundRows = (hooks.frame.width as int) - (pane.viewport.width as int)
+        def theShowRow = hooks.legend.parent
+        int rowsWide = hooks.root.preferredSize.width as int
+        theShowRow.setVisible(false); forget(hooks.frame); int rowsWideWithout = hooks.root.preferredSize.width as int
+        theShowRow.setVisible(true); forget(hooks.frame)
+        assert (hooks.root.preferredSize.width as int) == rowsWide && rowsWide == rowsWideWithout : 'The Show row makes the window wider: the rows ask for ' + rowsWide + ' px with it and ' + rowsWideWithout + ' px without'
+        int least = rowsWide + aroundRows
+        layOut(least, 420)
+        assert !pane.horizontalScrollBar.visible && hooks.root.preferredSize.width <= pane.viewport.width : 'At its least width the window scrolls sideways: ' + sideways() + ' (frame ' + least + ' px, ' + aroundRows + ' px around the rows)'
         int colsLeast = switchesWhole('At the least width')
         assert colsLeast <= colsOpening && least <= openingWide : 'The switches do not make the window wider than it opens: ' + least + ' px against ' + openingWide
         println 'Show switches with "ionomycin spots": ' + colsOpening + ' columns at the opening width of ' + openingWide + ' px, 3 in a wide window, ' + colsLeast + ' at the least width of ' + least + ' px'
