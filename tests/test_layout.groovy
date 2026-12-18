@@ -142,7 +142,7 @@ try {
                 assert places() == before && ui.accept.width >= ui.accept.getFontMetrics(ui.accept.font).stringWidth(ui.accept.text) + 20 : 'Labels and the blue button change; places do not'
                 assert before[0].y == before[1].y && before[2].y == before[3].y && before[0].x == before[2].x && before[1].x == before[3].x && before[0].width == before[2].width && before[1].width == before[3].width
                 // The picture choice is one joined control: each part starts on the last pixel of the one before.
-                def parts = ui.views.parts; assert parts.size() == 3 && (1..2).every { parts[it].x == parts[it - 1].x + parts[it - 1].width - 1 && parts[it].height == parts[0].height }
+                def parts = ui.views.parts; assert parts.size() == 4 && (1..3).every { parts[it].x == parts[it - 1].x + parts[it - 1].width - 1 && parts[it].height == parts[0].height }
                 // A trace takes its room when it is shown, and nothing else is squeezed.
                 ui.trace.setVisible(true); ui.frame.refreshContents(); ui.frame.validate(); controlsFit(ui); assert ui.trace.height >= ui.trace.preferredSize.height; ui.trace.setVisible(false)
                 // A long file name is cut in its middle to the width there is; the whole name is one hover away.
