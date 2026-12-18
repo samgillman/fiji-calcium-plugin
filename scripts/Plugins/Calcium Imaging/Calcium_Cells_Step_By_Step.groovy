@@ -3191,7 +3191,11 @@ class CalciumSpots {
      *  outline touches several neighbours with a spot, and 24 of the 50 outlines reviewers called part of a cell hold a spot
      *  themselves. Variants tried on the same outlines did no better: two touching outlines holding spots joined by the dip
      *  rule, 2 proposals (1 right); an outline under 800 pixels with no spot joined to the neighbour it touches most, 25
-     *  proposals, 13 of them pieces of a cell but only 5 with the right neighbour. */
+     *  proposals, 13 of them pieces of a cell but only 5 with the right neighbour.
+     *  On the plugin's own blind suggestions of the same recording (frames 1-20, 2026.12.17.1: 461, of which 359 are on offer
+     *  with the edge box ticked) it makes 8 proposals (25 on the 428 suggestions of 2026.12.15.1). Against the 406 cells the
+     *  reviewers judged (their pieces merged), 1 of the 8 joins two pieces of one cell, 5 would join two cells, and in 2 one
+     *  of the two outlines lies on no reviewed cell. The reviewers are Claude agents (not people). */
     static List<Map> joinProposals(Roi[] outlines, int[] spots, int width, int height) {
         List<Map> out = new ArrayList<Map>()
         for (int i = 0; i < outlines.length; i++) {
@@ -8389,10 +8393,12 @@ def DOTS = new java.awt.BasicStroke(1f, java.awt.BasicStroke.CAP_BUTT, java.awt.
 def STRIP = new Color(190, 130, 255)
 def DASHDOT = new java.awt.BasicStroke(1.5f, java.awt.BasicStroke.CAP_BUTT, java.awt.BasicStroke.JOIN_MITER, 10f, [6f, 3f, 1.5f, 3f] as float[], 0f)
 // Check one by one with ionomycin spots: the neighbour proposed to be joined with the outline shown (CalciumSpots.joinPartner),
-// dashed in the pink of the spots. How often such a proposal was right, measured on Pro 2 capsaicin of 14 Dec 2026
-// (CalciumSpots.joinProposals has the details), is said with every proposal.
+// dashed in the pink of the spots. How often such a proposal was right is said with every proposal: on Pro 2 capsaicin of
+// 14 Dec 2026 (002 with ionomycin 003), the plugin's blind suggestions of frames 1-20 (461, 359 of them on offer with the edge
+// box ticked) gave 8 proposals; against the 406 cells Claude reviewers judged outline by outline, 1 joined two pieces of one
+// cell and 5 would have joined two cells (CalciumSpots.joinProposals has the measure on 493 Cellpose outlines).
 def PROPOSED = new java.awt.BasicStroke(2f, java.awt.BasicStroke.CAP_BUTT, java.awt.BasicStroke.JOIN_MITER, 10f, [5f, 4f] as float[], 0f)
-def PROPOSAL_SHARE = "a weak hint: on 14 Dec 2026 Pro 2 capsaicin, only 1 of 17 such proposals joined two pieces of one cell"
+def PROPOSAL_SHARE = "a weak hint: on 14 Dec 2026 Pro 2 capsaicin, of the 8 proposals on the plugin's suggestions 1 joined two pieces of one cell and 5 would have joined two cells"
 def small = CalciumTheme.font(), bold = CalciumTheme.font(java.awt.Font.BOLD, 1f)
 def MUTED = CalciumTheme.hex(CalciumTheme.MUTED)
 def lineIcon = { Color c, int width, boolean dashed, boolean filled, java.awt.Stroke stroke = null ->

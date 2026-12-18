@@ -351,7 +351,7 @@ try {
         press(KeyEvent.VK_S)
         assert walker.walk().shape.getBounds() == glass.getBounds()
         String said = clean(walker.walkLine.text)
-        assert said.contains('Ionomycin spots inside: 0. Proposed join: it touches one outline that holds a spot, the suggestion graded unsure, to its right (dashed pink). P joins the two; K, N, R or S leaves them apart (a weak hint: on 14 Dec 2026 Pro 2 capsaicin, only 1 of 17 such proposals joined two pieces of one cell).') : said
+        assert said.contains('Ionomycin spots inside: 0. Proposed join: it touches one outline that holds a spot, the suggestion graded unsure, to its right (dashed pink). P joins the two; K, N, R or S leaves them apart (a weak hint: on 14 Dec 2026 Pro 2 capsaicin, of the 8 proposals on the plugin\'s suggestions 1 joined two pieces of one cell and 5 would have joined two cells).') : said
         assert walker.proposedBtn.enabled && clean(walker.nextLine.text).contains('P joins it with the dashed pink one') : clean(walker.nextLine.text)
         assert dashedPink()*.getBounds() == [outline(CELLS[7]).getBounds()] : 'The proposed neighbour, drawn dashed pink'
         // N: the glass is not a cell, and the outline on cell 7 stays a suggestion
