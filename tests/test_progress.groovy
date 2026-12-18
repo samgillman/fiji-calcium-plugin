@@ -335,6 +335,18 @@ try {
     def brightEvidence = new File(blindDir, 'recording with spaces_suggestions_with_evidence.csv').readLines()
     assert brightEvidence.drop(1).collect { it.split(',')[-1] } == ['8.0', '8.0', '8.0', '3.0', '8.0']
     assert said.any { it.contains('1 flagged as thin strips (the widest circle that fits inside has a radius under 7 pixels; shown, but never taken by Accept likely or Accept unsure too)') }
+    // the same thin outline graded very bright keeps that grade and its red flag, and is not a thin strip
+    brightStub.grade = { roi, blindGrade = null -> roi.bounds.height == 6 ? [3,240,30,0.9,1,0,0,0] as double[] : [1,225,1,0,1,0,0,0] as double[] }
+    said.clear()
+    def veryBrightRun = Task.newInstance(progress: { p,s,d -> })
+    String veryBrightMessage = suggest(veryBrightRun)
+    assert veryBrightMessage ==~ /5 suggestions from two pictures.*/ && veryBrightRun.succeeded : veryBrightMessage
+    def veryBrightThin = proposals.find { it.roi.bounds.y == 80 }
+    assert veryBrightThin.grade == 3 && veryBrightThin.radius == 3d && veryBrightThin.strip == false && !proposals.any { it.strip } : 'a very bright outline is never flagged as a thin strip'
+    def veryBrightRows = new File(blindDir, 'recording with spaces_suggestions_with_evidence.csv').readLines().drop(1).findAll { it.split(',')[1] == 'bright' }   // the grade's name in this test's GRADE_TEXT
+    assert veryBrightRows.size() == 1 && veryBrightRows[0].split(',')[-1] == '3.0' : veryBrightRows
+    assert said.any { it.contains('4 likely cells, 0 unsure, 1 very bright;') && it.contains('; 0 flagged as thin strips (') } : said
+    brightStub.grade = { roi, blindGrade = null -> [1,225,1,0,1,0,0,0] as double[] }
     // with a graphics chip: picture 2 (0 % at the cap), picture 3 (0 %), then picture 1 (11 %)
     System.clearProperty('calcium.steps.pretend_no_gpu'); System.setProperty('calcium.steps.pretend_gpu', 'true')
     String deviceAware = new File(module, '__main__.py').text.replace("print('>>>> using CPU', flush=True)", "print('>>>> using GPU' if pathlib.Path('says-gpu').exists() else '>>>> using CPU', flush=True)")

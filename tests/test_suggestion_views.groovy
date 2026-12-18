@@ -3,11 +3,12 @@
 // same fails the test). The window is laid out and painted into a picture.
 //   strips  a suggestion inside which no circle of 7 pixels fits: drawn violet, dash and dot, with its own Show switch while
 //           there are some; never taken by Accept likely or Accept unsure too; one click takes it; Check one by one shows
-//           it; the hover and the walk say why; a very bright outline stays "very bright"
-//   gray    the gray picture: the frames before the response in gray on a square-root scale from 0 to the 99.9th
-//           percentile, only that channel on, still blind, back to the colours from Before response; from the all-frames
-//           picture it asks for the frames first; the response view and the saved pictures never show it; the tables of
-//           the same cells are the same with the gray picture on
+//           it; the hover and the walk say why; a very bright outline is drawn red (test_progress checks that the suggest
+//           step never flags one as a thin strip)
+//   gray    the gray picture: the frames before the response in gray on a square-root scale from 0 to 24 gray levels times
+//           the brightness scale, only that channel on, still blind, back to the colours from Before response; from the
+//           all-frames picture it asks for the frames first; the response view, the saved pictures and Step 4 never show
+//           it; the tables of the same cells are the same with the gray picture on
 //   wide    (only with -Dcalcium.test.before=<an earlier plugin file>) the window is no wider than with that plugin
 import ij.*
 import ij.gui.*
@@ -20,7 +21,7 @@ import java.util.concurrent.TimeUnit
 
 String pluginPath = System.getProperty('calcium.test.plugin') ?: 'scripts/Plugins/Calcium Imaging/Calcium_Cells_Step_By_Step.groovy'
 String earlierPlugin = System.getProperty('calcium.test.before')
-def onUI = { Closure c -> SwingUtilities.invokeAndWait(c as Runnable) }
+def onUI = { Closure c -> try { SwingUtilities.invokeAndWait(c as Runnable) } catch (java.lang.reflect.InvocationTargetException e) { throw e.cause } }   // a failed check says what failed
 def clean = { s -> s == null ? '' : s.toString().replaceAll('<[^>]+>', ' ').replaceAll('&nbsp;', ' ').replaceAll('\\s+', ' ').trim() }
 def work = new File('build/test-output/suggestion-views').absoluteFile; work.deleteDir(); work.mkdirs()
 def appeared = Collections.synchronizedList([])
@@ -42,7 +43,8 @@ def recording = { String title ->
     new ImagePlus(title, stack)
 }
 def outline = { List c -> new OvalRoi(c[0] - 9, c[1] - 9, 18, 18) }
-// a suggestion as the suggest step makes it (radius: the widest circle inside; strip: grade up to 2 and radius under 7)
+// a suggestion as the suggest step makes it (radius: the widest circle inside; strip: grade up to 2 and radius under 7, the rule
+// test_progress checks on the suggest step itself)
 def suggestion = { Roi r, int grade, double radius -> def b = r.getBounds()
     [roi: r, grade: grade, ev: [grade, r.getContainedPoints().length, 0, 0, 5, 0, 0, 0] as double[], cx: (int) b.getCenterX(), cy: (int) b.getCenterY(), edge: false, blind: true,
      radius: radius, strip: grade <= 2 && radius < 7d, stripLimit: 7d] }
@@ -97,7 +99,6 @@ try {
     def stripLikely = new Roi(20, 250, 40, 6), stripUnsure = new Roi(250, 200, 5, 50), thinBright = new Roi(120, 250, 40, 6)
     List sug = [suggestion(outline(CELLS[0]), 1, 9.4d), suggestion(outline(CELLS[1]), 1, 9.4d), suggestion(outline(CELLS[2]), 2, 9.4d),
                 suggestion(stripLikely, 1, 3d), suggestion(stripUnsure, 2, 2.5d), suggestion(thinBright, 3, 3d)]
-    assert sug.count { it.strip } == 2 && !sug[5].strip : 'a very bright outline keeps its own flag'
     onUI {
         assert !hooks.legend.components.contains(hooks.stripLegend) : 'No Show switch for thin strips while there are none'
         hooks.proposals.addAll(sug); hooks.refresh(true)
@@ -110,7 +111,7 @@ try {
         assert violetOnes.size() == 2 && violetOnes.every { it.getStroke().getDashArray() != null } && violetOnes*.bounds as Set == [stripLikely.bounds, stripUnsure.bounds] as Set
         assert drawn.count { it.strokeColor == new Color(255, 70, 70) } == 1 : 'the very bright thin outline is drawn red, as before'
         String why = clean(hooks.evidenceText(sug[3]))
-        assert why.startsWith('Suggestion: thin strip') && why.contains('The widest circle that fits inside has a radius of 3.0 pixels, under 7: Accept likely and Accept unsure too leave it out. Graded likely a cell') : why
+        assert why.startsWith('Suggestion: thin strip (the reviewers of the 13 recordings of 18 Nov 2026 took none of 110 such outlines)') && why.contains('The widest circle that fits inside has a radius of 3.0 pixels, under 7: Accept likely and Accept unsure too leave it out. Graded likely a cell') : why
         assert clean(hooks.hoverAt(40, 253)).contains('thin strip') : 'the hover says why'
         assert hooks.openItems().count { it.kind == 'suggestion' && it.p?.strip } == 2 : 'Check one by one goes through the thin strips too'
         // a click hides and shows them; the line under the switches names them
@@ -138,7 +139,7 @@ try {
         assert !hooks.legend.components.contains(hooks.stripLegend) : 'With no strip left the switch leaves the row'
     }
     assert appeared.isEmpty() : 'No window may be shown: ' + appeared
-    println 'PASS: thin strips are drawn violet with their own switch, left out of Accept likely and Accept unsure too, taken by one click, shown by Check one by one with their reason; very bright stays very bright'
+    println 'PASS: thin strips are drawn violet with their own switch, left out of Accept likely and Accept unsure too, taken by one click, shown by Check one by one with their reason; a very bright outline is drawn red'
 
     // ---- the gray picture ----
     List<String> tablesColour = measure(hooks)
@@ -151,10 +152,12 @@ try {
         assert steps.grayLook && steps.blind && hooks.viewGrayBtn.getUI().chosen && !hooks.viewBaselineBtn.getUI().chosen
         assert active(picture) == '010' : 'only the channel with the picture: no red, no response'
         assert lutAt(picture, 2, 0) == [0, 0, 0] && lutAt(picture, 2, 64) == [128, 128, 128] && lutAt(picture, 2, 255) == [255, 255, 255] : 'gray on a square-root scale'
-        float[] sorted = (float[]) blindPic.clone(); Arrays.sort(sorted); double top = sorted[(int) Math.floor(sorted.length * 0.999d)]
-        def ci = picture as CompositeImage; ci.setC(2); assert Math.abs(ci.getDisplayRangeMax() - top) < 1e-6 && ci.getDisplayRangeMin() == 0d; ci.setC(1)
+        double top = steps.scaled(Steps.GRAY_TOP)
+        assert Steps.GRAY_TOP == 24d && top == 3 * steps.scaled(Steps.SHOW_MAX) && steps.grayTop == top : 'white at 3 times the top of the colours, times the brightness scale'
+        def ci = picture as CompositeImage; ci.setC(2); assert Math.abs(ci.getDisplayRangeMax() - top) < 1e-9 && ci.getDisplayRangeMin() == 0d; ci.setC(1)
         assert (picture.getStack().getPixels(2) as float[]) == blindPic && (picture.getStack().getPixels(3) as float[]).every { it == 0f } : 'the same picture, nothing of the response'
-        assert clean(hooks.selectionNote.text).contains('Gray, square root: frames 1–10') && clean(hooks.selectionNote.text).contains(String.format(Locale.US, '0 to %.1f gray levels', top))
+        String grayLine = 'Gray, square root: frames 1–10, 0 to ' + Steps.levels(top) + ' gray levels (the colours show 0 to ' + Steps.levels(steps.scaled(Steps.SHOW_MAX)) + '). Still blind; a view only.'
+        assert clean(hooks.selectionNote.text) == grayLine : clean(hooks.selectionNote.text)
         assert hooks.selectionBasis() == 'Before the response, blind (frames 1-10)' : 'a view only: still blind'
         assert steps.colourComposite(false).getChannelLut(2).getGreen(255) == 255 && steps.colourComposite(false).getChannelLut(2).getRed(255) == 0 : 'the saved colour picture is green as always'
     }
@@ -162,6 +165,27 @@ try {
     assert grayPainted.width > 300 && appeared.isEmpty()
     List<String> tablesGray = measure(hooks)
     assert tablesGray == tablesColour : 'The same cells give the same tables with the gray picture on'
+    // Step 4 (the page and the Fiji window) takes a picture of the colour picture when it opens: with the gray picture on it
+    // gets the colours, and Step 2 goes on showing gray. Lit pixels: not black; gray: red, green and blue alike.
+    def lookOf = { java.awt.image.BufferedImage im -> int gray = 0, green = 0, lit = 0
+        for (int y = 0; y < im.height; y++) for (int x = 0; x < im.width; x++) { int rgb = im.getRGB(x, y), r = (rgb >> 16) & 255, g = (rgb >> 8) & 255, b = rgb & 255
+            if (r + g + b == 0) continue; lit++; if (r == g && g == b) gray++; if (g > r && g > b) green++ }
+        [lit: lit, gray: gray, green: green] }
+    Map handed = null
+    onUI {
+        handed = hooks.forStepFour()
+        assert steps.grayLook && hooks.analysisMeasurement().picture.is(picture) && !handed.picture.is(picture) : 'Step 4 gets a copy; the window keeps its picture'
+        Map looks = lookOf((handed.picture as ImagePlus).getBufferedImage()), stays = lookOf(picture.getBufferedImage())
+        assert looks.lit > 0 && looks.gray == 0 && looks.green >= looks.lit * 0.9 : 'Step 4 is handed the picture in its colours: ' + looks
+        assert stays.lit > 0 && stays.gray == stays.lit && active(picture) == '010' : 'Step 2 still shows the gray picture: ' + stays
+        def fijiStep4 = a.loader.loadClass('CalciumAnalysisWindow').newInstance(handed)   // built, never shown
+        assert lookOf(fijiStep4.snapshot).gray == 0 && lookOf(fijiStep4.snapshot).lit == looks.lit : 'the Fiji Step 4 window has the picture in its colours'
+        fijiStep4.dispose()
+    }
+    def page = a.loader.loadClass('CalciumAnalysisSession').newInstance(handed)
+    Map onPage = lookOf(javax.imageio.ImageIO.read(new ByteArrayInputStream(page.picture as byte[])))
+    assert onPage.lit > 0 && onPage.gray == 0 : 'the Step 4 page has the picture in its colours: ' + onPage
+    onUI { hooks.viewBaselineBtn.doClick(); assert hooks.forStepFour().picture.is(picture) && !steps.grayLook : 'in the colours Step 4 gets the window\'s own picture, as before'; hooks.viewGrayBtn.doClick(); assert steps.grayLook }
     onUI {
         assert steps.grayLook : 'measuring leaves the view as it was'
         hooks.viewBaselineBtn.doClick()
@@ -181,7 +205,7 @@ try {
         assert steps.found && !steps.grayLook && lutAt(picture, 2, 255) == [0, 255, 0] && active(picture) == '111' : 'the response view is in colour'
     }
     assert appeared.isEmpty() : 'No window may be shown: ' + appeared
-    println 'PASS: the gray picture shows the frames before the response on a square-root scale to the 99.9th percentile, stays blind, changes no table, and gives way to the colours'
+    println 'PASS: the gray picture shows the frames before the response on a square-root scale to 24 gray levels times the scale, stays blind, changes no table, Step 4 gets the colours, and it gives way to the colours'
 
     if (earlierPlugin) {
         onUI { hooks.changeRecording(0) }

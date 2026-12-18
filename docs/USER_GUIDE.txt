@@ -357,10 +357,11 @@ from the raw file to a table of gray values per cell:
          which raises % responding. Use it for the size or timing of responses, not for % responding.
      In Step 2, Picture switches between All frames, Before response (blind; it asks which frames),
      Gray and Response (the response in magenta). Gray shows the same frames before the response in
-     gray on a square-root scale, from 0 to the gray level that 99.9 % of its pixels stay below, so
-     the borders of bright cells that touch and dim cells beside bright ones are easier to see than
-     in green. It stays blind and is a view only: nothing that is measured, graded or saved changes.
-     Before response goes back to the colours. The line under the switch says which is on.
+     gray on a square-root scale, from 0 to 24 gray levels times the brightness scale (3 times the
+     top of the green), so dim cells are drawn brighter than in green and bright cells that touch
+     keep their borders; anything brighter than that top is white. It stays blind and is a view
+     only: nothing that is measured, graded or saved changes, and Step 4 gets the picture in its
+     colours. Before response goes back to the colours. The line under the switch says which is on.
      The way cells were chosen is recorded with every measurement. "Before the response, blind" is recorded
      only if nothing of the response (magenta, a trace, Step 4) was shown before the outlines were
      final; outlines changed after that are recorded as not blind.
@@ -573,6 +574,11 @@ All of it uses Fiji's ordinary commands; the same steps can be done by hand from
   Colour picture       green = all-frames picture (0 to 8); red = the same picture shown 10 to 30, so
                        only very bright objects get red and turn yellow; magenta = response picture.
                        (All three gray levels times the brightness scale.)
+  Gray picture         Step 2's Gray view: the blind picture (below) in gray on a square-root scale
+                       with its top at 24 gray levels times the brightness scale (3 times the top of
+                       the green): a pixel at a share s of the top is drawn at 255 x the square root
+                       of s, and white from the top up. A view only: Cellpose, the grades, the saved
+                       pictures and Step 4 never get it.
   Blind picture        The same steps as the all-frames picture on the frames before the response only
                        (Z Project Sum Slices of those frames, Divide, Subtract Background 150, Gaussian
                        Blur 1.5). Cellpose runs twice on it, never on the response: once shown from
@@ -622,8 +628,11 @@ All of it uses Fiji's ordinary commands; the same steps can be done by hand from
                        outlines lay on the dark gaps between cells, against 127; and each dish got
                        10 to 88 more suggestions (3.5 to 18.8 %). On the recordings of 18 Nov 2026
                        (scale 1) the 0-2 picture clips 15 to 68 %, and the least clipped first
-                       there would give 719 of the 996 cells the reviewers chose such an outline,
-                       against 853: so the order changes only with a scale above 1.
+                       there would hold 464 of the 706 audited cells of four recordings, against
+                       486, and would give 719 of the 996 cells the reviewers chose such an
+                       outline, against 853 (the reviewers chose most of those cells among
+                       outlines made in the original order, which favours it): so the order
+                       changes only with a scale above 1.
   Order in Step 2      The blue "Next:" line at the top of Step 2 always names the one thing to do:
                        Suggest cells, Accept likely, click the dashed outlines that are cells (or
                        take them all with Accept unsure too), then

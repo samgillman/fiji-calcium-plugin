@@ -119,8 +119,10 @@ def contentOf = { File f ->
     if (!f.name.endsWith('.zip')) return f.bytes.encodeHex().toString()
     def zip = new ZipFile(f); try { zip.entries().toList().collect { it.name + '=' + zip.getInputStream(it).bytes.encodeHex() }.join(';') } finally { zip.close() }
 }
-// what a results folder holds, with when each file was written: a refused action must leave every file as it was
-def filesOf = { File dir -> dir.isDirectory() ? dir.listFiles().findAll { it.isFile() }.sort { it.name }.collectEntries { [it.name, it.lastModified() + ':' + contentOf(it).hashCode() + ':' + it.length()] } : [:] }
+// what a results folder holds, with when each file was written: a refused action must leave every file as it was. The cells in
+// progress (<recording>_cells_in_progress.*) are left out: the window writes them, by design, at most every 5 seconds after the
+// cells change, so on a busy computer they can change between two looks whatever is pressed.
+def filesOf = { File dir -> dir.isDirectory() ? dir.listFiles().findAll { it.isFile() && !it.name.contains('_cells_in_progress') }.sort { it.name }.collectEntries { [it.name, it.lastModified() + ':' + contentOf(it).hashCode() + ':' + it.length()] } : [:] }
 def changedFiles = { Map before, Map after -> (before.keySet() + after.keySet()).findAll { before[it] != after[it] }.sort() }
 def outlinesNow = { -> List out = []; onUI { out = (0..<manager.count).collect { RoiEncoder.saveAsByteArray(manager.getRoi(it)).encodeHex().toString() } }; out }
 def closeWindow = { hooks -> onUI { hooks.detectionProgress.close(); hooks.frame.dispose(); hooks.steps.colourPic.close() } }

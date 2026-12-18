@@ -93,8 +93,9 @@ class CalciumSteps {
     // outlines on the dark gaps between cells (median of the blurred blind picture at most 6 x scale / 8.9) 57, against 127; and
     // 10 to 88 more suggestions per dish (3.5 to 18.8 %). A scale of 1 keeps the order the pictures were made in: on the recordings
     // of 18 Nov 2026 (all scale 1, on which that order was chosen) picture 1 clips 15 to 68 %, so no limit on the clipped share
-    // tells them from the bright dishes, and least clipped first there gives 719 of the 996 reviewed cells an outline with an IoU
-    // of 0.5 or more, against 853, and holds 464 of 706 audited cells, against 486.
+    // tells them from the bright dishes, and least clipped first there holds 464 of the 706 audited cells of four recordings,
+    // against 486, and gives 719 of the 996 reviewed cells an outline with an IoU of 0.5 or more, against 853 (the reviewers chose
+    // most of those cells among outlines made in the original order, so this second measure favours that order).
     static double BLIND_ORDER_ABOVE_SCALE = 1d
     // Thin strips (see insideRadius): a suggestion inside which no circle of THIN_STRIP_RADIUS pixels or more fits is flagged. It
     // is shown and can be clicked, but Accept likely and Accept unsure too never take it. Set at THIN_STRIP_SET_AT_UM micrometres
@@ -102,7 +103,10 @@ class CalciumSteps {
     // (median 20.2); of the 3759 suggestions they saw, 110 graded likely (50) or unsure (60) are under 7 and they took none; 10 of
     // the 110 lie on one of the 706 audited cells of four recordings, as a piece of it (152 to 294 of its 433 to 2071 pixels). On 14
     // Dec 2026 the 60 cells marked by hand on Pro 2 capsaicin have a radius of 16.6 or more; 42 of the 3017 suggestions of the
-    // eight dishes are flagged, and none of those on Pro 1 and Pro 2 capsaicin holds a spot that brightens with ionomycin.
+    // eight dishes are flagged. On Pro 1 capsaicin none of its 3 holds a spot that brightens with ionomycin. On Pro 2 capsaicin one
+    // of its 5 does (graded likely, radius 4.5, the spot at x 672, y 299) with the two recordings aligned as phase correlation
+    // finds them (no shift), though not at a shift of 4 and 2 pixels: the merge from the least clipped picture cut that cell into
+    // thin pieces, two of them flagged, so it has no whole outline to take and has to be drawn.
     static double THIN_STRIP_RADIUS = 7d
     static final double THIN_STRIP_SET_AT_UM = 0.645d
     // Brightness scale (2026.12.14.1). The settings above that are gray levels (SHOW_MAX, BRIGHT_MIN, BRIGHT_MAX, BRIGHT_ABOVE,
@@ -468,11 +472,20 @@ class CalciumSteps {
     void showAllFrames() { showPicture((float[]) allPic.getProcessor().getPixels()) }
 
     // ---- Step 2's gray picture: a view only ----
-    /** The pixel of the gray picture at this percentile, and every brighter one, is shown white. */
-    static final double GRAY_TOP_PERCENTILE = 0.999d
+    // The gray picture is shown from 0 to GRAY_TOP gray levels times the brightness scale, three times the top of the green
+    // (SHOW_MAX), on a square-root scale. Checked 17 Dec 2026 on the 13 recordings of 18 Nov and the 8 of 14 Dec 2026: the pixels
+    // inside the suggestions graded likely are drawn at a median of 76 to 100 of 255 (in green: 68 to 117), at most 0.7 % of them
+    // white; the dim part of the cell layer (0.67 to 1.35 x scale) at 48 to 53, and pixels as dark as the gaps between cells (0 to
+    // 0.45 x scale) at 22 to 33 (in green: 27 to 33 and 6 to 13). White (above 24 x scale, yellow in the colours) is 0.02 to
+    // 3.4 % of the field. A top at the 99.9th percentile of the picture, tried first, is set by the brightest objects (35 to 541
+    // gray levels, up to 22 times the green top) and drew the pixels of likely suggestions at 31 to 71 on 20 of the 21
+    // recordings. On Pro 2 capsaicin of 14 Dec the square-root picture was judged by eye with its top at the 99.95th percentile
+    // of frames 1-10 (193 gray levels), which draws the dim part of the cell layer at 55 and the gaps at 21; there 24 x scale
+    // is 213.6 and draws them at 53 and 22 (frames 1-20).
+    static double GRAY_TOP = 24
     /** True while the colour picture shows the gray picture (showGray) instead of its colours. */
     boolean grayLook = false
-    /** The gray level shown white in the gray picture (GRAY_TOP_PERCENTILE of its pixels). */
+    /** The gray level shown white in the gray picture: GRAY_TOP times the brightness scale. */
     double grayTop = Double.NaN
     /** 256 grays on a square-root scale: the entry for a share s of the top (0 to 1) is gray 255 x square root of s. */
     static LUT squareRootGray() {
@@ -480,19 +493,14 @@ class CalciumSteps {
         for (int i = 0; i < 256; i++) v[i] = (byte) Math.round(255d * Math.sqrt(i / 255d))
         return new LUT(v, v, v)
     }
-    /** The pixel at this share of the sorted pixels (as for the brightness scale). */
-    static double percentileOf(float[] picture, double share) {
-        if (picture == null || picture.length == 0) return 0d
-        float[] sorted = (float[]) picture.clone(); Arrays.sort(sorted)
-        return (double) sorted[(int) Math.min(sorted.length - 1L, (long) Math.floor(sorted.length * share))]
-    }
     /** Shows the blind picture (the frames before the response, background removed and blurred as every picture of the plugin,
-     *  framesPicture) in gray on a square-root scale, from 0 to its GRAY_TOP_PERCENTILE: dim cells show beside bright ones.
-     *  Only the channel that holds that picture is on; the red of very bright objects and the response channel (empty while
-     *  choosing blind) are off. A view only: no measurement, grade or picture for Cellpose uses it. False when not blind. */
+     *  framesPicture) in gray on a square-root scale, from 0 to GRAY_TOP gray levels times the brightness scale: dim cells are
+     *  drawn brighter than in green, and bright cells that touch keep their borders. Only the channel that holds that picture is
+     *  on; the red of very bright objects and the response channel (empty while choosing blind) are off. A view only: no
+     *  measurement, grade or picture for Cellpose uses it, and Step 4 gets the colours (colourForStepFour). False when not blind. */
     boolean showGray() {
         if (!blind || blindPic == null || !(colourPic instanceof CompositeImage)) return false
-        grayTop = Math.max(percentileOf(blindPic, GRAY_TOP_PERCENTILE), 0.001d)   // a flat picture still gets a range
+        grayTop = scaled(GRAY_TOP)
         CompositeImage ci = (CompositeImage) colourPic
         ci.setChannelLut(squareRootGray(), 2); ci.setC(2); ci.setDisplayRange(0, grayTop); ci.setC(1)
         ci.setActiveChannels(ci.getNChannels() >= 3 ? "010" : "01")
@@ -505,10 +513,25 @@ class CalciumSteps {
         if (!grayLook) return
         grayLook = false
         if (!(colourPic instanceof CompositeImage)) return
-        CompositeImage ci = (CompositeImage) colourPic
+        colourLook((CompositeImage) colourPic)
+        colourPic.updateAndDraw()
+    }
+    /** The colours of the picture while choosing blind: green from 0 to SHOW_MAX, red for very bright objects, the response
+     *  channel (empty while blind) off. */
+    private void colourLook(CompositeImage ci) {
         ci.setChannelLut(LUT.createLutFromColor(Color.green), 2); ci.setC(2); ci.setDisplayRange(0, scaled(SHOW_MAX)); ci.setC(1)
         ci.setActiveChannels(ci.getNChannels() >= 3 ? "110" : "11")
-        colourPic.updateAndDraw()
+    }
+    /** The colour picture as Step 4 gets it (the page and the Fiji window take a picture of it when they open): the window's own
+     *  picture, or, while the gray picture is on, a copy of it in the colours, so that Step 4's key (green = cells, yellow = very
+     *  bright) always fits its picture. The window goes on showing what it shows. */
+    ImagePlus colourForStepFour() {
+        if (!grayLook || !(colourPic instanceof CompositeImage)) return colourPic
+        ImagePlus copy = colourPic.duplicate()                                       // the whole picture, whatever is selected on it
+        if (!(copy instanceof CompositeImage)) return copy
+        copy.setOverlay(null)
+        colourLook((CompositeImage) copy)
+        return copy
     }
 
     /** Finds the frames of the response without outlines: 24 x 24 pixel squares, largest step up per square, at least 5 % of the squares stepping within the same 15 frames. */
@@ -757,7 +780,7 @@ class CalciumSteps {
         for (int i = 0; i < rgb.length; i++) rgb[i] = ((int) Math.round(g[i] * 255)) << 8
         return new ImagePlus("for_automatic_outlines_blind", new ColorProcessor(w, h, rgb))
     }
-    /** An outline too thin to be a cell body. Cellpose sometimes draws a strip along the rim of a cell it has already outlined
+    /** An outline too thin to be a cell body. Cellpose sometimes draws a sliver along the rim of a cell it has already outlined
      *  (seen 20 Nov 2026: a 3-pixel-wide crescent under a cell, accepted as a second cell). "Thin" is a mean width under
      *  THIN_WIDTH pixels (2 x area / perimeter, which is the radius of a round outline) or a roundness under THIN_ROUNDNESS
      *  (4 pi area / perimeter^2). Measured on the reviewed and audited outlines of four recordings: none is this thin. */
@@ -776,7 +799,8 @@ class CalciumSteps {
         return 2d * area / length < THIN_WIDTH || 4d * Math.PI * area / (length * length) < THIN_ROUNDNESS
     }
     /** A thin outline lying along another outline's edge: at least THIN_ON_RIM of its pixels are within THIN_REACH pixels of
-     *  the other outline. Such a strip is the other cell's rim, not a cell of its own. */
+     *  the other outline. Such a sliver is the other cell's rim, not a cell of its own (not to be confused with the suggestions
+     *  flagged as thin strips, see insideRadius, which are shown). */
     static final int THIN_REACH = 5
     static final double THIN_ON_RIM = 0.6d
     static boolean alongAnother(Roi thin, List<Roi> others) {
@@ -7625,8 +7649,9 @@ def outDir = new File(outRoot, base)
 def GRADE_TEXT = ["responds on its own", "likely a cell", "unsure", "very bright: probably precipitate"]
 // likely, unsure and very bright: share on audited cells with the grading of 2026.11.20.20 (71 %, 31 %, 12 % of 505, 225 and 209 blind outlines on four recordings)
 def GRADE_SHARE = ["about 8 in 10 such outlines were real cells in tests", "about 7 in 10 such outlines were real cells in tests", "about 3 in 10 such outlines were real cells in tests", "about 1 in 10 such outlines were real cells in tests"]
-// thin strips: none of the 110 such outlines on 13 recordings of 18 Nov 2026 was taken as a cell by the reviewers
-def STRIP_SHARE = "none of 110 such outlines was taken as a cell in tests"
+// thin strips: of the 3759 suggestions shown on the 13 recordings of 18 Nov 2026, 110 likely or unsure ones were this thin, and
+// the reviewers took none of them as a cell
+def STRIP_SHARE = "the reviewers of the 13 recordings of 18 Nov 2026 took none of 110 such outlines"
 def CYAN = new Color(0, 220, 255), GREY = new Color(205, 205, 205), RED = new Color(255, 70, 70), BLUE = new Color(40, 150, 255)
 def DASH = new java.awt.BasicStroke(1f, java.awt.BasicStroke.CAP_BUTT, java.awt.BasicStroke.JOIN_MITER, 10f, [4f, 4f] as float[], 0f)
 def DOTS = new java.awt.BasicStroke(1f, java.awt.BasicStroke.CAP_BUTT, java.awt.BasicStroke.JOIN_MITER, 10f, [1.5f, 3f] as float[], 0f)   // outlines looked at and refused
@@ -7721,8 +7746,8 @@ def viewSwitch = new CalciumSegments(viewAllBtn, viewBaselineBtn, viewGrayBtn, v
 viewAllBtn.setToolTipText('The average of all frames with the background removed: cells by their structure')
 viewBaselineBtn.setToolTipText('<html>Only frames before the response; you are asked which. Suggestions are made on this picture too, traces are hidden<br>and grades use shape, size and brightness only, so whether a cell is chosen cannot depend on its response.</html>')
 def blindNote = { -> 'Blind: frames ' + steps.blindFirst + '–' + steps.blindLast + ' only, before the response. Traces are hidden; grades use shape, size and brightness.' }
-viewGrayBtn.setToolTipText('<html>The same frames before the response, in gray on a square-root scale: dim cells show beside bright ones.<br>Only a way to look: still blind, and nothing is measured or graded on it.</html>')
-def grayNote = { -> 'Gray, square root: frames ' + steps.blindFirst + '–' + steps.blindLast + ', background removed, 0 to ' + String.format(Locale.US, '%.1f', steps.grayTop as double) + ' gray levels (99.9th percentile). Still blind; a view only.' }
+viewGrayBtn.setToolTipText('<html>The same frames before the response, in gray on a square-root scale up to 3 times the top of the colours:<br>dim cells show brighter, and bright cells that touch keep their borders. Only a way to look: still blind,<br>nothing is measured or graded on it, and Step 4 gets the picture in its colours.</html>')
+def grayNote = { -> 'Gray, square root: frames ' + steps.blindFirst + '–' + steps.blindLast + ', 0 to ' + CalciumSteps.levels(steps.grayTop as double) + ' gray levels (the colours show 0 to ' + CalciumSteps.levels(steps.scaled(CalciumSteps.SHOW_MAX)) + '). Still blind; a view only.' }
 viewResponseBtn.setToolTipText('<html>The response in magenta: cells that brighten after the stimulus turn magenta.<br>Choosing cells with this on is recorded as response-assisted selection,<br>which can raise percent responding.</html>')
 def selectionNote = hint('&nbsp;'); selectionNote.lines = 2
 def showView = { String which, String text ->
@@ -7953,13 +7978,18 @@ def basisFor = { Roi[] all ->
 // Step 4 opens as a page in the browser, served from this computer by the plugin. The Fiji window does the same analysis
 // and is used when asked for, or when the page cannot be served or opened here.
 CalciumWebPages stepFourPages = new CalciumWebPages()
-def openFijiWindow = { -> def window = new CalciumAnalysisWindow(analysisMeasurement); window.besideControls(frame); window.setVisible(true) }
+// What Step 4 is handed. Both take a picture of the colour picture when they open, and both get it in its colours whatever
+// Step 2 shows: the gray picture is only a way to look while choosing, and Step 4's key reads green = cells, yellow = very bright.
+def forStepFour = { -> Map handed = new LinkedHashMap(analysisMeasurement)
+    if (handed.picture != null && handed.picture.is(steps.colourPic)) handed.picture = steps.colourForStepFour()
+    handed }
+def openFijiWindow = { -> def window = new CalciumAnalysisWindow(forStepFour()); window.besideControls(frame); window.setVisible(true) }
 analyzeBtn.addActionListener({ e ->
     if (analysisMeasurement == null) return
     reveal()
     if (testGui) { openFijiWindow(); return }
     try {
-        def stepFourPage = stepFourPages.page(analysisMeasurement)
+        def stepFourPage = stepFourPages.page(forStepFour())
         CalciumWebServer.openBrowser(frame,new java.net.URI(stepFourPage.url()))
         s4.setSummary("open in your browser")
     } catch (Throwable problem) {
@@ -8955,7 +8985,7 @@ def suggest = { CalciumOutlineTask task = new CalciumOutlineTask(progress: { p, 
     String mergeNote = "", orderNote = ""
     if (blindRun) {
         // Only an outline of the first picture that will be shown may stand in for an outline of the next. One that is too small
-        // or too large for a cell, or a thin strip along another outline, is never shown and must not hide a good outline (seen
+        // or too large for a cell, or a sliver along another outline, is never shown and must not hide a good outline (seen
         // 20 Nov 2026 on P2 Run2: one 6445-pixel outline hid six cells of picture 2, and an 11-pixel speck hid one of 1731 pixels).
         int o1 = order[1]
         outlines.each { it.ev = gradeOne(it.roi) }
@@ -8967,7 +8997,7 @@ def suggest = { CalciumOutlineTask task = new CalciumOutlineTask(progress: { p, 
         int unshown = first.size() - shownFirst.size()
         mergeNote = "all " + first.size() + " outlines from " + runs[o0].label + " kept; " + add.size() + " of " + second.size() + " from " + runs[o1].label +
             " added (the other " + (second.size() - add.size()) + " share at least " + (int) Math.round(CalciumSteps.BLIND_MERGE_OVERLAP * 100) + " % of the smaller outline's area with an outline from picture " + (o0 + 1) +
-            (unshown > 0 ? "; " + unshown + " outlines of picture " + (o0 + 1) + " that are not shown, for their size or as a strip on another outline, were not counted" : "") + ")"
+            (unshown > 0 ? "; " + unshown + " outlines of picture " + (o0 + 1) + " that are not shown, for their size or as a sliver along another outline, were not counted" : "") + ")"
         if (runs.size() > 2) {   // the last picture of the order, against every outline that is kept and will be shown
             int o2 = order[2]
             addedSecond.each { it.ev = gradeOne(it.roi) }
@@ -9028,7 +9058,7 @@ def suggest = { CalciumOutlineTask task = new CalciumOutlineTask(progress: { p, 
         return got.size() + " response-assisted outlines; " + how
     }
     if (blindRun) steps.say("Automatic outlines are blind: Cellpose got " + (runs.size() > 2 ? "three" : "two") + " pictures of frames " + steps.blindFirst + "-" + steps.blindLast + " only (" + steps.blindRecipe() + "), saved as " + ((File) results[0].zip).getName().replace("_rois.zip", ".tif") + " in " + dir.getName() + "/" + runs.collect { ((File) it.dir).getName() }.join(" and " + dir.getName() + "/") + "; " + mergeNote + ". " + orderNote + " The outlines were graded on the pre-stimulus picture without the response.")
-    steps.say("Automatic outlines (suggestions only): Cellpose, command: " + cmdText + " (" + how + "). " + got.size() + " outlines shown: " + got.count { it.grade == 0 } + " respond on their own, " + got.count { it.grade == 1 } + " likely cells, " + got.count { it.grade == 2 } + " unsure, " + got.count { it.grade == 3 } + " very bright; " + hidden + " left out for their size; " + strips + " thin strips along another outline's edge left out, " + thinKept + " thin outlines kept as unsure (narrower than " + (int) CalciumSteps.THIN_WIDTH + " pixels on average, or roundness under " + CalciumSteps.THIN_ROUNDNESS + "); " + got.count { it.strip } + " flagged as thin strips (the widest circle that fits inside has a radius under " + CalciumSteps.levels(stripLimit) + " pixels; shown, but never taken by Accept likely or Accept unsure too); " + got.count { it.edge } + " lie within " + CalciumSteps.EDGE_MARGIN + " pixels of the picture's edge" + (edgeBox.isSelected() ? " and are not shown (box ticked)" : "") + ". Grades are measured (brightness, share of very bright pixels, contrast" + (blindRun ? "; the response is not used" : ", rise after the stimulus inside against around") + "). Only the outlines the user accepted became cells.")
+    steps.say("Automatic outlines (suggestions only): Cellpose, command: " + cmdText + " (" + how + "). " + got.size() + " outlines shown: " + got.count { it.grade == 0 } + " respond on their own, " + got.count { it.grade == 1 } + " likely cells, " + got.count { it.grade == 2 } + " unsure, " + got.count { it.grade == 3 } + " very bright; " + hidden + " left out for their size; " + strips + " slivers along another outline's edge left out, " + thinKept + " thin outlines kept as unsure (narrower than " + (int) CalciumSteps.THIN_WIDTH + " pixels on average, or roundness under " + CalciumSteps.THIN_ROUNDNESS + "); " + got.count { it.strip } + " flagged as thin strips (the widest circle that fits inside has a radius under " + CalciumSteps.levels(stripLimit) + " pixels; shown, but never taken by Accept likely or Accept unsure too); " + got.count { it.edge } + " lie within " + CalciumSteps.EDGE_MARGIN + " pixels of the picture's edge" + (edgeBox.isSelected() ? " and are not shown (box ticked)" : "") + ". Grades are measured (brightness, share of very bright pixels, contrast" + (blindRun ? "; the response is not used" : ", rise after the stimulus inside against around") + "). Only the outlines the user accepted became cells.")
     task.checkCancelled()
     javax.swing.SwingUtilities.invokeAndWait { proposals.clear(); proposals.addAll(got) }
     finishRecord()
@@ -9380,7 +9410,7 @@ if (!clearedAtStart.isEmpty()) {
     int gone = cellEdits.remove((0..<held.length).findAll { clearedAtStart.contains(CalciumOutlines.idOf(held[it])) })
     if (gone > 0) updateEditHint("Cleared " + CalciumOutlines.count(gone) + " " + CalciumInstaller.escape(clearedFrom) + " when this recording was chosen. <b>Undo</b> brings " + (gone == 1 ? "it" : "them") + " back.")
 }
-if (testGui) { binding.setVariable("hooks", [nextLine: nextLine, addRespondersBtn: addRespondersBtn, addMissedBtn: addMissedBtn, continueBtn: continueBtn, acceptAllBtn: acceptAllBtn, autoSuggestAsked: { -> autoSuggestAsked }, legendClicked: { String k, boolean o -> legendClicked.call(k, o) }, hiddenKinds: hiddenKinds, cellRois: cellRois, sensBox: sensBox, basisFor: basisFor, responseSeen: { -> responseSeen }, reveal: { -> reveal() }, runSensitivity: runSensitivity, trace: trace, respondsLegend: respondsLegend, viewAllBtn: viewAllBtn, viewBaselineBtn: viewBaselineBtn, viewResponseBtn: viewResponseBtn, viewGrayBtn: viewGrayBtn, kindOf: kindOf, stripLegend: stripLegend, legend: legend, evidenceText: evidenceText, selectionNote: selectionNote, selectionBasis: { -> selectionBasis }, changeBtn: changeBtn, changeRecording: changeRecording, continueBtn: continueBtn, backToCellsBtn: backToCellsBtn, backToMeasureBtn: backToMeasureBtn, cards: [s1, s2, s3, s4], recordingNote: recordingNote, detectionProgress: detectionProgress, suggestBtn: suggestBtn, edgeBox: edgeBox, addBtn: addBtn, setForceFresh: { boolean v -> forceFresh = v }, setupCellpose: setupCellpose, findCellposePython: findCellposePython, setupBtn: setupBtn, setupRow: setupRow, cpLabel: cpLabel, showCellposeState: showCellposeState, setupText: SETUP_TEXT, saveMovie: saveMovie, makeMovie: makeMovie, rm: rm, refresh: refresh, go: go, status: status, steps: steps, outDir: outDir, viewSwitch: viewSwitch, hiddenLine: hiddenLine, showSwitches: legendEntries, moreBtn: moreBtn, recordingName: recordingName, frame: frame, suggest: suggest, acceptAt: acceptAt, acceptAll: acceptAll, acceptUnsure: acceptUnsure, hoverAt: hoverAt, proposals: proposals, result: result, info: info, removeSelected: removeSelected, undoLast: undoLast, root: root, ownMark: ownMark, reopenBtn: reopenBtn, recordingReady: recordingReady, recordingClosed: recordingClosed, carriedIn: carriedIn, setOpenAgain: { Closure c -> openAgain = c }, analysisMeasurement: { -> analysisMeasurement }, editHint: editHint, undoBtn: undoBtn, askChange: askChange, cellEdits: cellEdits,
+if (testGui) { binding.setVariable("hooks", [nextLine: nextLine, addRespondersBtn: addRespondersBtn, addMissedBtn: addMissedBtn, continueBtn: continueBtn, acceptAllBtn: acceptAllBtn, autoSuggestAsked: { -> autoSuggestAsked }, legendClicked: { String k, boolean o -> legendClicked.call(k, o) }, hiddenKinds: hiddenKinds, cellRois: cellRois, sensBox: sensBox, basisFor: basisFor, responseSeen: { -> responseSeen }, reveal: { -> reveal() }, runSensitivity: runSensitivity, trace: trace, respondsLegend: respondsLegend, viewAllBtn: viewAllBtn, viewBaselineBtn: viewBaselineBtn, viewResponseBtn: viewResponseBtn, viewGrayBtn: viewGrayBtn, kindOf: kindOf, stripLegend: stripLegend, legend: legend, evidenceText: evidenceText, forStepFour: forStepFour, selectionNote: selectionNote, selectionBasis: { -> selectionBasis }, changeBtn: changeBtn, changeRecording: changeRecording, continueBtn: continueBtn, backToCellsBtn: backToCellsBtn, backToMeasureBtn: backToMeasureBtn, cards: [s1, s2, s3, s4], recordingNote: recordingNote, detectionProgress: detectionProgress, suggestBtn: suggestBtn, edgeBox: edgeBox, addBtn: addBtn, setForceFresh: { boolean v -> forceFresh = v }, setupCellpose: setupCellpose, findCellposePython: findCellposePython, setupBtn: setupBtn, setupRow: setupRow, cpLabel: cpLabel, showCellposeState: showCellposeState, setupText: SETUP_TEXT, saveMovie: saveMovie, makeMovie: makeMovie, rm: rm, refresh: refresh, go: go, status: status, steps: steps, outDir: outDir, viewSwitch: viewSwitch, hiddenLine: hiddenLine, showSwitches: legendEntries, moreBtn: moreBtn, recordingName: recordingName, frame: frame, suggest: suggest, acceptAt: acceptAt, acceptAll: acceptAll, acceptUnsure: acceptUnsure, hoverAt: hoverAt, proposals: proposals, result: result, info: info, removeSelected: removeSelected, undoLast: undoLast, root: root, ownMark: ownMark, reopenBtn: reopenBtn, recordingReady: recordingReady, recordingClosed: recordingClosed, carriedIn: carriedIn, setOpenAgain: { Closure c -> openAgain = c }, analysisMeasurement: { -> analysisMeasurement }, editHint: editHint, undoBtn: undoBtn, askChange: askChange, cellEdits: cellEdits,
     checkBtn: checkBtn, keepBtn: keepBtn, notCellBtn: notCellBtn, redrawBtn: redrawBtn, skipBtn: skipBtn, backBtn: backBtn, stopCheckBtn: stopCheckBtn, walkRows: walkRows, walkLine: walkLine, walk: { -> walk }, walkKey: walkKey, walkKeys: walkKeys,
     chosenHow: chosenHow, refused: refused, stateOf: stateOf, openItems: openItems, choiceKey: choiceKey, measuredKey: measuredKey, uncheckedLine: uncheckedLine, clickCellAt: clickCellAt, takeBackAt: takeBackAt,
     resumeBtn: resumeBtn, resumeRows: resumeRows, resumeNote: resumeNote, writeProgress: writeProgress, continueProgress: continueProgress, progressZip: progressZip, progressCsv: progressCsv]); refresh(true); return }
