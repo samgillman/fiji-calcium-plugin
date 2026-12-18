@@ -579,7 +579,7 @@ HOW TO USE IT
            Spots in suggestions left out at the edge are skipped. The first press says how many
            spots lie in no outline and how many outlines there are. While the edge box is ticked,
            a spot less than 64 pixels from the edge (the 40-pixel margin and 24 pixels, about the
-           radius of a cell: the median over Sam's 60 hand-marked cells of Pro 2 is 23.5 pixels)
+           radius of a cell: the median over the 60 hand-marked cells of Pro 2 is 23.5 pixels)
            is said to be so: a cell drawn there is left out if it comes within 40 pixels of the
            edge.
            On a dim recording many spots in no outline are not cells: stop when they no longer

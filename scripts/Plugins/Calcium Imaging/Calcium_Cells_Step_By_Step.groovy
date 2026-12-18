@@ -2900,7 +2900,7 @@ class CalciumSpots {
     static final Color MARK = new Color(255, 64, 160)
     /** Next spot in no outline says so when a spot lies closer to the picture's border than the edge margin and this many
      *  pixels: a cell drawn around it may come within the margin, and is then left out while the edge box is ticked. About the
-     *  radius of the widest circle inside a cell: the median over the 60 cells Sam marked by hand on 14 Dec 2026 Pro 2
+     *  radius of the widest circle inside a cell: the median over the 60 cells marked by hand on 14 Dec 2026 Pro 2
      *  capsaicin is 23.5 px (CalciumSteps.insideRadius). Only what Next spot says depends on it; tests may change it. */
     static int CELL_REACH = 24
     /** Opens a recording without showing it (tests replace it): Bio-Formats as the plugin opens recordings (gray, XYCZT), or
