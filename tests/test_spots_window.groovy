@@ -429,6 +429,9 @@ try {
     onUI { walker.proposedBtn.visible = false }; int walkingWithoutP = narrowest(); onUI { walker.proposedBtn.visible = true }
     println 'Narrowest window: ' + spotsWide + ' px with the spots shown; ' + walkingWide + ' px checking one by one with Join as proposed (P), ' + walkingWithoutP + ' px without it'
     assert walkingWide <= spotsWide : 'Join as proposed (P) makes the window wider: ' + walkingWide + ' instead of ' + spotsWide
+    // On Windows (18 Dec 2026) the row Skip, Back, Stop checking, Join as proposed (P) asked for 485 px where no other row asks for more
+    // than 462; with the fonts of Linux and macOS it happened to fit. The button has a line of its own, whatever the fonts.
+    onUI { assert walker.proposedBtn.parent.visible && walker.proposedBtn.parent.components.toList() == [walker.proposedBtn] : 'Join as proposed (P) has a line of its own' }
     onUI {
         assert walker.spots() != null && walker.spots().count == 11
         assert walker.proposedBtn.visible && walker.walk().shape.getBounds() == both.getBounds() : 'Doubtful outlines first: the outline with two spots'

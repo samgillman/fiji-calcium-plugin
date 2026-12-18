@@ -8601,7 +8601,11 @@ redrawBtn.setToolTipText("Draw around the cell yourself; your outline takes this
 backBtn.setToolTipText("Show the outline before this one again. Key B"); stopCheckBtn.setToolTipText("Leave the walk; what you decided stays. Key Esc. Hold H to hide every outline while you look.")
 def walkLine = note("&nbsp;"); walkLine.lines = 3
 def walkRows = new javax.swing.JPanel(); walkRows.setLayout(new javax.swing.BoxLayout(walkRows, javax.swing.BoxLayout.Y_AXIS)); walkRows.setOpaque(false); walkRows.setAlignmentX(0f)
-walkRows.add(row(keepBtn, notCellBtn, redrawBtn, joinKeyBtn)); walkRows.add(row(skipBtn, backBtn, stopCheckBtn, proposedBtn)); walkRows.add(walkLine); walkRows.setVisible(false)
+// Join as proposed (P) has a line of its own, there only while it is: beside Skip, Back and Stop checking it made that row the
+// widest of the window with the Windows look and feel (485 px where no other row asks for more than 462), so the window scrolled
+// sideways there once it was narrower than that.
+def proposedRow = row(proposedBtn); proposedRow.setVisible(false)
+walkRows.add(row(keepBtn, notCellBtn, redrawBtn, joinKeyBtn)); walkRows.add(row(skipBtn, backBtn, stopCheckBtn)); walkRows.add(proposedRow); walkRows.add(walkLine); walkRows.setVisible(false)
 Closure stopWalk = { -> }            // set below, once the walk exists: whatever leads away from choosing cells leaves the walk first
 // Cells chosen earlier on this recording, saved as the person worked: offered here, and loaded only when this is pressed.
 def resumeBtn = btn("Continue where you stopped"); def resumeNote = note("")
@@ -9296,7 +9300,7 @@ def walkStart = { ->
     def canvas = steps.colourPic.getCanvas()
     walk = [every: every, done: [] as Set, skipped: [] as Set, shown: [], pos: -1, item: null, shape: null, status: '', hide: false, redraw: false, join: false, view: canvas == null ? null : new java.awt.Rectangle(canvas.getSrcRect())]
     removeMode.setSelected(false); rm.deselect(); joinPicks.clear(); steps.colourPic.deleteRoi()
-    proposedBtn.setVisible(spots != null)   // joins are proposed only from ionomycin spots (which are never found while checking: neither starts while the other runs)
+    proposedBtn.setVisible(spots != null); proposedRow.setVisible(spots != null)   // joins are proposed only from ionomycin spots (which are never found while checking: neither starts while the other runs)
     checkBtn.getParent()?.setVisible(false); walkRows.setVisible(true); frame.refreshContents()
     java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().addKeyEventDispatcher(walkKeys)
     String opening = every ? 'Second pass: every measured cell, one by one.' : null
