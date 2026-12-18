@@ -151,6 +151,43 @@ try {
         assert hooks.steps.colourPic.getOverlay().toArray().count { it.fillColor == Spots.MARK } == 0 && clean(hooks.hiddenLine.text).contains('ionomycin spots')
         hooks.legendClicked('spots', false)
         assert hooks.steps.colourPic.getOverlay().toArray().count { it.fillColor == Spots.MARK } == 11
+        // ---- the row of Show switches fits the window with "ionomycin spots" in it ----
+        // Seen in Fiji on 18 Dec 2026: three fixed columns, each as wide as "ionomycin spots", made that row 44 px wider than the
+        // window at the width it opens with, so the whole window scrolled sideways and its sentences ran past the right edge.
+        // The switches now take as many columns as fit: three at most, fewer for a long name or a narrow window.
+        def LegendLayout = hooks.legend.layout.getClass(); assert LegendLayout.simpleName == 'CalciumLegendLayout'
+        assert LegendLayout.columns(320, 100) == 3 && LegendLayout.columns(319, 100) == 2 && LegendLayout.columns(210, 100) == 2 && LegendLayout.columns(209, 100) == 1
+        assert LegendLayout.columns(50, 100) == 1 && LegendLayout.columns(5000, 100) == 3 && LegendLayout.columns(0, 0) == 3 : 'Three columns at most, one at least'
+        def pane = SwingUtilities.getAncestorOfClass(JScrollPane, hooks.root) as JScrollPane
+        def forget, lay
+        forget = { java.awt.Component c -> c.invalidate(); if (c instanceof java.awt.Container) (c as java.awt.Container).components.each { forget(it) } }
+        lay = { java.awt.Component c -> if (c instanceof java.awt.Container) { (c as java.awt.Container).doLayout(); (c as java.awt.Container).components.each { lay(it) } } }
+        def layOut = { int wideTo, int tallTo -> hooks.frame.setSize(wideTo, tallTo); 4.times { forget(hooks.frame); lay(hooks.frame) } }
+        def switchesWhole = { String when ->
+            List shown = hooks.legend.components.findAll { it.visible }
+            assert shown.contains(hooks.spotsLegend) && shown.size() >= 7 : when
+            int widest = shown.collect { it.preferredSize.width as int }.max(), cols = shown.collect { it.x }.unique().size(), rows = shown.collect { it.y }.unique().size()
+            assert cols == LegendLayout.columns(hooks.legend.width as int, widest) && cols >= 1 && cols <= 3 && rows == Math.ceil(shown.size() / (double) cols) as int : when + ': ' + cols + ' columns, ' + rows + ' rows'
+            assert shown.every { it.width >= it.preferredSize.width && it.x >= 0 && it.x + it.width <= hooks.legend.width && it.y >= 0 && it.y + it.height <= hooks.legend.height } : when + ': every switch whole and inside the row'
+            assert (0..<shown.size()).every { one -> (0..<one).every { other -> !shown[one].bounds.intersects(shown[other].bounds) } } : when + ': no switch over another'
+            assert hooks.legend.height == rows * shown.collect { it.preferredSize.height as int }.max() : when + ': the row is as tall as its switches'
+            cols
+        }
+        def sideways = { -> 'the widest row asks for ' + hooks.root.preferredSize.width + ' px, the window shows ' + pane.viewport.width + ' px' }
+        int openingWide = hooks.frame.width, openingTall = hooks.frame.height
+        layOut(openingWide, 420)                                             // the width it opens with, too short for its contents
+        assert pane.verticalScrollBar.visible : 'Too short for its contents: the bar at the side is there and takes its width'
+        assert !pane.horizontalScrollBar.visible && hooks.root.width == pane.viewport.width && hooks.root.preferredSize.width <= pane.viewport.width : 'The window scrolls sideways with the spots shown: ' + sideways()
+        int colsOpening = switchesWhole('At the opening width')
+        layOut(1000, 420)                                                    // a wide window: three columns again, one row fewer
+        assert switchesWhole('In a wide window') == 3 && !pane.horizontalScrollBar.visible
+        int least = (hooks.root.minimumSize.width as int) + (pane.verticalScrollBar.preferredSize.width as int)
+        layOut(least, 420)                                                   // the narrowest window that shows every row of controls whole
+        assert !pane.horizontalScrollBar.visible && hooks.root.preferredSize.width <= pane.viewport.width : 'At its least width the window scrolls sideways: ' + sideways()
+        int colsLeast = switchesWhole('At the least width')
+        assert colsLeast <= colsOpening && least <= openingWide : 'The switches do not make the window wider than it opens: ' + least + ' px against ' + openingWide
+        println 'Show switches with "ionomycin spots": ' + colsOpening + ' columns at the opening width of ' + openingWide + ' px, 3 in a wide window, ' + colsLeast + ' at the least width of ' + least + ' px'
+        layOut(openingWide, openingTall)
         // Check one by one: the outlines with no spot or two or more first (both, glass, cell 11), then the others in their rows
         List order = hooks.openItems().collect { it.roi.getBounds() }
         assert order.take(3) as Set == [both.getBounds(), glass.getBounds(), outline(CELLS[11]).getBounds()] as Set && order.size() == 8 : order

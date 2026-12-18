@@ -1810,6 +1810,40 @@ class CalciumRowLayout implements java.awt.LayoutManager {
     }
 }
 
+/** The Show switches in equal columns, as a grid lays them, in as many columns as fit the width there is: three at most, two or
+ *  one when a switch with a long name would not fit three times. (Three fixed columns made the row wider than the window once
+ *  "ionomycin spots" was in it: the whole window then scrolled sideways and its sentences ran past the right edge.) It asks
+ *  for the width of one column only, so the switches never make a card wider than its controls do, and for the height of the
+ *  rows that the columns fitting its width make. */
+class CalciumLegendLayout implements java.awt.LayoutManager {
+    static final int MOST = 3, GAP = 10
+    int used = MOST   // the columns the height last asked for was worked out with: the row is laid out once more when its width gives another number
+    void addLayoutComponent(String name, java.awt.Component c) { }
+    void removeLayoutComponent(java.awt.Component c) { }
+    static List<java.awt.Component> shown(java.awt.Container p) { List<java.awt.Component> list = []; for (java.awt.Component c : p.getComponents()) if (c.isVisible()) list.add(c); list }
+    /** The width one column needs: that of the widest switch. */
+    static int widest(java.awt.Container p) { int w = 0; for (java.awt.Component c : shown(p)) w = Math.max(w, (int) c.getPreferredSize().width); w }
+    /** How many columns of a width fit a room, a gap between them: three at most, one at least. */
+    static int columns(int room, int column) { column <= 0 ? MOST : Math.max(1, Math.min(MOST, (int) Math.floor((room + GAP) / (double) (column + GAP)))) }
+    /** The columns for the width the row has; three, as before, until it has been given one. */
+    static int columns(java.awt.Container p) { def i = p.getInsets(); p.getWidth() > 0 ? columns(p.getWidth() - i.left - i.right, widest(p)) : MOST }
+    java.awt.Dimension preferredLayoutSize(java.awt.Container p) {
+        def i = p.getInsets(); List<java.awt.Component> kids = shown(p); int tall = 0
+        for (java.awt.Component c : kids) tall = Math.max(tall, (int) c.getPreferredSize().height)
+        used = columns(p)
+        int rows = (int) Math.ceil(kids.size() / (double) Math.min(used, Math.max(1, kids.size())))
+        new java.awt.Dimension(widest(p) + i.left + i.right, rows * tall + i.top + i.bottom)
+    }
+    java.awt.Dimension minimumLayoutSize(java.awt.Container p) { preferredLayoutSize(p) }
+    void layoutContainer(java.awt.Container p) {
+        def i = p.getInsets(); List<java.awt.Component> kids = shown(p); if (kids.isEmpty()) return
+        int cols = Math.min(columns(p), kids.size()), room = p.getWidth() - i.left - i.right, tall = 0
+        for (java.awt.Component c : kids) tall = Math.max(tall, (int) c.getPreferredSize().height)
+        int wide = Math.max(1, (int) ((room - (cols - 1) * GAP) / cols))
+        for (int k = 0; k < kids.size(); k++) kids[k].setBounds(i.left + (k % cols) * (wide + GAP), i.top + ((int) (k / cols)) * tall, wide, tall)
+    }
+}
+
 /** Choices of one thing joined into one control, like the plot's "Average | One cell + average" on the Step 4 page. Each part
  *  keeps its place whichever is chosen; the chosen one is tinted (CalciumTheme.choose). */
 class CalciumSegments extends javax.swing.JPanel {
@@ -8620,7 +8654,9 @@ def spotsRow = row(nextSpotBtn, spotsFirstBox); spotsRow.setVisible(false)
 s2.body.add(row(spotsBtn)); s2.body.add(spotsLine); s2.body.add(spotsRow)
 // What is drawn on the picture: one switch per kind, each with a sample of how that kind is drawn. (Two ticks, "Show
 // suggestions" and "Show background", used to do the same job a second time.)
-def legend = new javax.swing.JPanel(new java.awt.GridLayout(0, 3, 10, 0)); legend.setAlignmentX(0f); legend.setOpaque(false)
+def legend = new javax.swing.JPanel(new CalciumLegendLayout()); legend.setAlignmentX(0f); legend.setOpaque(false)
+// as many columns as fit (three, or fewer for a long name): the rows, and so the height, follow the width it is given
+legend.addComponentListener(new java.awt.event.ComponentAdapter() { void componentResized(java.awt.event.ComponentEvent e) { if (CalciumLegendLayout.columns(legend) != ((CalciumLegendLayout) legend.getLayout()).used) legend.revalidate() } })
 def acceptedIcon = new java.awt.image.BufferedImage(30, 14, java.awt.image.BufferedImage.TYPE_INT_ARGB)
 def acceptedGraphics = acceptedIcon.createGraphics()
 acceptedGraphics.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, java.awt.RenderingHints.VALUE_ANTIALIAS_ON)
@@ -8662,10 +8698,10 @@ def legendFit = { boolean someUnchecked, boolean someRefused, boolean someStrips
     false
 }
 def showLabel = CalciumTheme.label('Show:', CalciumTheme.MUTED); showLabel.setVerticalAlignment(javax.swing.SwingConstants.TOP); showLabel.setBorder(javax.swing.BorderFactory.createEmptyBorder(3, 0, 0, 0))
-def showRow = new javax.swing.JPanel(new java.awt.BorderLayout(8, 0)); showRow.setOpaque(false); showRow.setAlignmentX(0f)
+def showRow = new javax.swing.JPanel(new java.awt.BorderLayout(8, 0)) { java.awt.Dimension getMaximumSize() { new java.awt.Dimension(Integer.MAX_VALUE, (int) getPreferredSize().height) } }   // as tall as its rows of switches, however many
+showRow.setOpaque(false); showRow.setAlignmentX(0f)
 showRow.setBorder(javax.swing.BorderFactory.createEmptyBorder(3, 0, 3, 0))
 showRow.add(showLabel, java.awt.BorderLayout.WEST); showRow.add(legend, java.awt.BorderLayout.CENTER)
-showRow.setMaximumSize(new java.awt.Dimension(Integer.MAX_VALUE, (int) showRow.getPreferredSize().height))
 s2.body.add(showRow)
 def hiddenLine = note(""); hiddenLine.setForeground(CalciumTheme.WARN); s2.body.add(hiddenLine)   // "Hidden on the picture now: ...", only while something is
 // Under what is looked at all the time: the bar while outlines are made, then the report of how they were made
