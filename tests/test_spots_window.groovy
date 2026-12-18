@@ -307,8 +307,90 @@ try {
     assert record.contains('Chosen blind or later: 4 of the 6 cells were chosen blind on frames 1-10 and are unchanged since; 2 were added or reshaped after the ionomycin spots, the response or all frames were shown') : record.readLines().findAll { it.contains('blind') }
     assert record.readLines().any { it.startsWith('Ionomycin spots were shown while the cells were chosen: first in the sitting saved ') && !it.contains('outlines held then') && it.contains('. Showing them ended blind choosing') } : record.readLines().findAll { it.startsWith('Ionomycin') }
     println 'PASS: while choosing blind the spots are asked for first; shown, they end blind choosing: cells added afterwards, in this sitting and the next, are recorded as chosen after them'
-    assert appeared.isEmpty() : 'A window appeared: ' + appeared
     onUI { next2.changeRecording(0) }
+
+    // ---- Check one by one: the proposed join is named, and only P joins it ----
+    // The glass (no spot) touches the outline on cell 7 (one spot): the walk names that neighbour and draws it dashed pink; P
+    // joins the two as one step of Undo; N and K leave them apart. Without spots there is no P button and P joins nothing.
+    asked.clear(); answer = { String title, String text -> null }
+    def fourth = start(imp); def walker = fourth.hooks
+    def WalkSpots = fourth.loader.loadClass('CalciumSpots')
+    WalkSpots.chooseFile = { String folder -> '/data/dish 1/ionomycin.tif' }
+    WalkSpots.open = { String path -> recording('ionomycin.tif', 40, 20, 2, 1, 2L) }
+    def press = { int key -> assert walker.walkKey(key, true); walker.walkKey(key, false) }
+    def cellOn = { List c -> walker.cellRois().find { it.contains(c[0] as int, c[1] as int) } }
+    def dashedPink = { -> walker.steps.colourPic.getOverlay().toArray().findAll { it.strokeColor == WalkSpots.MARK && it.fillColor == null && it.stroke?.dashArray != null } }
+    List glassAt = [CELLS[7][0] - 24, CELLS[7][1]]
+    onUI {
+        walker.proposals.addAll(CELLS.take(4).collect { suggestion(outline(it), 1) } + [suggestion(both, 2), suggestion(outline(CELLS[7]), 2), suggestion(glass, 2), suggestion(outline(CELLS[11]), 2)])
+        walker.refresh(true)
+        assert walker.acceptAll() == 4
+        walker.checkBtn.doClick()
+        assert walker.walk() != null && !walker.proposedBtn.visible && walker.walk().proposal == null : 'No spots: no P button'
+        while (walker.walk().shape.getBounds() != glass.getBounds()) press(KeyEvent.VK_S)
+        assert !clean(walker.walkLine.text).contains('Proposed join') && dashedPink().isEmpty()
+        press(KeyEvent.VK_P)
+        assert clean(walker.walkLine.text).contains('P joins as the ionomycin spots propose, and there are no spots.') && manager.getCount() == 4 : clean(walker.walkLine.text)
+        walker.stopCheckBtn.doClick()
+    }
+    findSpots(walker)
+    // the narrowest the window can be (its card's least width): Join as proposed (P) fits the row it is in
+    def narrowest = { int least = 0; onUI { def find; find = { java.awt.Container c -> c.getComponents().each { if (it instanceof JScrollPane && least == 0) { it.validate(); least = it.getViewport().getView().getMinimumSize().width as int }; if (it instanceof java.awt.Container) find(it) } }; find(walker.frame.getContentPane()) }; least }
+    int spotsWide = narrowest()
+    onUI { walker.checkBtn.doClick() }
+    int walkingWide = narrowest()
+    onUI { walker.proposedBtn.visible = false }; int walkingWithoutP = narrowest(); onUI { walker.proposedBtn.visible = true }
+    println 'Narrowest window: ' + spotsWide + ' px with the spots shown; ' + walkingWide + ' px checking one by one with Join as proposed (P), ' + walkingWithoutP + ' px without it'
+    assert walkingWide <= spotsWide : 'Join as proposed (P) makes the window wider: ' + walkingWide + ' instead of ' + spotsWide
+    onUI {
+        assert walker.spots() != null && walker.spots().count == 11
+        assert walker.proposedBtn.visible && walker.walk().shape.getBounds() == both.getBounds() : 'Doubtful outlines first: the outline with two spots'
+        assert !walker.proposedBtn.enabled && walker.walk().proposal == null && !clean(walker.walkLine.text).contains('Proposed join') : 'Two spots inside: nothing is proposed'
+        press(KeyEvent.VK_P)
+        assert clean(walker.walkLine.text).contains('Nothing is proposed to join with this outline') && manager.getCount() == 4 && walker.walk().shape.getBounds() == both.getBounds()
+        press(KeyEvent.VK_S)
+        assert walker.walk().shape.getBounds() == glass.getBounds()
+        String said = clean(walker.walkLine.text)
+        assert said.contains('Ionomycin spots inside: 0. Proposed join: it touches one outline that holds a spot, the suggestion graded unsure, to its right (dashed pink). P joins the two; K, N, R or S leaves them apart (a weak hint: on 14 Dec 2026 Pro 2 capsaicin, only 1 of 17 such proposals joined two pieces of one cell).') : said
+        assert walker.proposedBtn.enabled && clean(walker.nextLine.text).contains('P joins it with the dashed pink one') : clean(walker.nextLine.text)
+        assert dashedPink()*.getBounds() == [outline(CELLS[7]).getBounds()] : 'The proposed neighbour, drawn dashed pink'
+        // N: the glass is not a cell, and the outline on cell 7 stays a suggestion
+        press(KeyEvent.VK_N)
+        assert manager.getCount() == 4 && walker.refused.size() == 1 && walker.openItems().any { it.roi.getBounds() == outline(CELLS[7]).getBounds() } && dashedPink().isEmpty()
+        walker.undoBtn.doClick()
+        assert walker.refused.isEmpty() && walker.walk().shape.getBounds() == glass.getBounds() && walker.proposedBtn.enabled : 'Undo shows the glass again, with its proposal'
+        // P: the two become one cell, one step of Undo
+        int stepsBefore = walker.cellEdits.history.size()
+        press(KeyEvent.VK_P)
+        assert manager.getCount() == 5 && cellOn(CELLS[7]) != null && cellOn(glassAt)?.getBounds() == cellOn(CELLS[7]).getBounds() : 'P joined the glass and the outline on cell 7'
+        assert walker.cellEdits.history.size() == stepsBefore + 1 && walker.cellEdits.history.last().label == 'join with the proposed neighbour'
+        assert clean(walker.walkLine.text).contains('Joined: 2 outlines are one cell now, checked by you.') && walker.stateOf(cellOn(CELLS[7]), walker.carriedIn(walker.cellRois())).checked == true
+        assert walker.walk().proposal == null && !walker.proposedBtn.enabled && dashedPink().isEmpty() : 'The joined cell holds a spot: nothing more is proposed'
+        walker.undoBtn.doClick()
+        assert manager.getCount() == 4 && cellOn(glassAt) == null && cellOn(CELLS[7]) == null && walker.walk().shape.getBounds() == glass.getBounds() : 'One Undo takes the join back'
+        // the button does what P does
+        walker.proposedBtn.doClick()
+        assert manager.getCount() == 5 && cellOn(CELLS[7]) != null && cellOn(glassAt)?.getBounds() == cellOn(CELLS[7]).getBounds()
+        walker.undoBtn.doClick()
+        assert manager.getCount() == 4 && walker.walk().shape.getBounds() == glass.getBounds()
+        // K keeps the glass as a cell of its own: still apart from the outline on cell 7
+        press(KeyEvent.VK_K)
+        assert manager.getCount() == 5 && cellOn(glassAt) != null && cellOn(CELLS[7]) == null
+        walker.undoBtn.doClick()
+        assert manager.getCount() == 4
+        // J keeps its meaning: the next click names the neighbour, and nothing is joined before it
+        press(KeyEvent.VK_J)
+        assert walker.walk().join == true && manager.getCount() == 4
+        press(KeyEvent.VK_P)
+        assert walker.walk().join == true && manager.getCount() == 4 : 'P waits while J waits for its click'
+        press(KeyEvent.VK_ESCAPE)
+        assert walker.walk().join == false && manager.getCount() == 4 && walker.proposedBtn.enabled
+        press(KeyEvent.VK_ESCAPE)
+        assert walker.walk() == null && walker.spotJoins().size() == 1 && walker.proposals.size() == 8 : 'Nothing was joined without P'
+    }
+    println 'PASS: Check one by one names the join the spots propose and draws the neighbour dashed pink; P or its button joins the two as one step of Undo, N, K and J leave them apart; without spots there is no P'
+    onUI { walker.changeRecording(0) }
+    assert appeared.isEmpty() : 'A window appeared: ' + appeared
 } catch (Throwable t) {
     t.printStackTrace()
     System.exit(1)

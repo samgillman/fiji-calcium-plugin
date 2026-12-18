@@ -3183,30 +3183,37 @@ class CalciumSpots {
     /** Proposals to join two outlines, for the person to decide on: an outline that holds no spot and touches exactly one
      *  neighbour that holds a spot (touching: within TOUCH pixels). spots[i] is the number of spots (groups) in outlines[i].
      *  Returns [empty: index of the outline without a spot, full: index of its neighbour], in the order of the outlines.
-     *  Nothing is joined.
-     *  NOT GOOD ENOUGH TO OFFER (measured 17 Dec 2026, so it is on no key and no button): on the 493 Cellpose outlines of
-     *  14 Dec 2026 FSK + NGF Pro 2, frames 1-10, against the reviewers' verdicts, it makes 17 proposals and only 1 joins two
-     *  outlines reviewers saw as one cell; 8 of the 17 would join an outline reviewers called a cell into its neighbour. In a
-     *  confluent layer nearly every outline touches several neighbours with a spot, and 24 of the 50 outlines reviewers called
-     *  part of a cell hold a spot themselves. Variants tried on the same outlines did no better: two touching outlines holding
-     *  spots joined by the dip rule, 2 proposals (1 right); an outline under 800 pixels with no spot joined to the neighbour it
-     *  touches most, 25 proposals, 13 of them pieces of a cell but only 5 with the right neighbour. */
+     *  Nothing is joined: Check one by one names the proposal of the outline it shows (joinPartner), and only the key P, or its
+     *  button, joins the two.
+     *  A WEAK HINT, and offered as one (measured 17 Dec 2026): on the 493 Cellpose outlines of 14 Dec 2026 FSK + NGF Pro 2,
+     *  frames 1-10, against the reviewers' verdicts, it makes 17 proposals and only 1 joins two outlines reviewers saw as one
+     *  cell; 8 of the 17 would join an outline reviewers called a cell into its neighbour. In a confluent layer nearly every
+     *  outline touches several neighbours with a spot, and 24 of the 50 outlines reviewers called part of a cell hold a spot
+     *  themselves. Variants tried on the same outlines did no better: two touching outlines holding spots joined by the dip
+     *  rule, 2 proposals (1 right); an outline under 800 pixels with no spot joined to the neighbour it touches most, 25
+     *  proposals, 13 of them pieces of a cell but only 5 with the right neighbour. */
     static List<Map> joinProposals(Roi[] outlines, int[] spots, int width, int height) {
         List<Map> out = new ArrayList<Map>()
-        Rectangle[] boxes = new Rectangle[outlines.length]
-        for (int i = 0; i < outlines.length; i++) boxes[i] = outlines[i].getBounds()
         for (int i = 0; i < outlines.length; i++) {
             if (spots[i] != 0) continue
-            int with = -1, count = 0
-            for (int j = 0; j < outlines.length && count < 2; j++) {
-                if (j == i || spots[j] < 1) continue
-                Rectangle near = new Rectangle((int) boxes[i].getX() - TOUCH, (int) boxes[i].getY() - TOUCH, (int) boxes[i].getWidth() + 2 * TOUCH, (int) boxes[i].getHeight() + 2 * TOUCH)
-                if (!near.intersects(boxes[j])) continue
-                if (touch(outlines[i], outlines[j], width, height)) { with = j; count++ }
-            }
-            if (count == 1) out.add([empty: i, full: with] as Map)
+            int with = joinPartner(outlines[i], outlines, spots, width, height)
+            if (with >= 0) out.add([empty: i, full: with] as Map)
         }
         return out
+    }
+    /** The proposal for one outline that holds no spot: the index in others of the one outline that holds a spot (spots[j] of
+     *  1 or more) and touches it (within TOUCH pixels), or -1 when it touches none or more than one. The outline itself, should
+     *  it be among the others, is passed over. */
+    static int joinPartner(Roi outline, Roi[] others, int[] spots, int width, int height) {
+        Rectangle box = outline.getBounds()
+        Rectangle near = new Rectangle((int) box.getX() - TOUCH, (int) box.getY() - TOUCH, (int) box.getWidth() + 2 * TOUCH, (int) box.getHeight() + 2 * TOUCH)
+        int with = -1, count = 0
+        for (int j = 0; j < others.length && count < 2; j++) {
+            if (spots[j] < 1 || others[j].is(outline)) continue
+            if (!near.intersects(others[j].getBounds())) continue
+            if (touch(outline, others[j], width, height)) { with = j; count++ }
+        }
+        return count == 1 ? with : -1
     }
     /** True when two outlines come within TOUCH pixels of each other (or overlap). */
     static boolean touch(Roi a, Roi b, int width, int height) {
@@ -8381,6 +8388,11 @@ def DOTS = new java.awt.BasicStroke(1f, java.awt.BasicStroke.CAP_BUTT, java.awt.
 // suggestions flagged as thin strips (CalciumSteps.THIN_STRIP_RADIUS): violet, dash and dot, a colour no other outline has
 def STRIP = new Color(190, 130, 255)
 def DASHDOT = new java.awt.BasicStroke(1.5f, java.awt.BasicStroke.CAP_BUTT, java.awt.BasicStroke.JOIN_MITER, 10f, [6f, 3f, 1.5f, 3f] as float[], 0f)
+// Check one by one with ionomycin spots: the neighbour proposed to be joined with the outline shown (CalciumSpots.joinPartner),
+// dashed in the pink of the spots. How often such a proposal was right, measured on Pro 2 capsaicin of 14 Dec 2026
+// (CalciumSpots.joinProposals has the details), is said with every proposal.
+def PROPOSED = new java.awt.BasicStroke(2f, java.awt.BasicStroke.CAP_BUTT, java.awt.BasicStroke.JOIN_MITER, 10f, [5f, 4f] as float[], 0f)
+def PROPOSAL_SHARE = "a weak hint: on 14 Dec 2026 Pro 2 capsaicin, only 1 of 17 such proposals joined two pieces of one cell"
 def small = CalciumTheme.font(), bold = CalciumTheme.font(java.awt.Font.BOLD, 1f)
 def MUTED = CalciumTheme.hex(CalciumTheme.MUTED)
 def lineIcon = { Color c, int width, boolean dashed, boolean filled, java.awt.Stroke stroke = null ->
@@ -8521,12 +8533,16 @@ def checkBtn = btn("Check one by one"); checkBtn.setEnabled(false)
 checkBtn.setToolTipText("<html>Shows each outline that no person has decided on yet, one at a time and enlarged:<br>the cells accepted together and the suggestions still on the picture. One key for each decision.</html>")
 def keepBtn = btn("Keep  (K)"), notCellBtn = btn("Not a cell  (N)"), redrawBtn = btn("Redraw  (R)"), skipBtn = btn("Skip  (S)"), backBtn = btn("Back  (B)"), stopCheckBtn = btn("Stop checking  (Esc)")
 def joinKeyBtn = btn("Join  (J)"); joinKeyBtn.setToolTipText("This outline is a piece of a cell: then click the neighbouring outline that is part of the same cell, and the two become one. Key J")
+// With ionomycin spots: an outline with no spot that touches exactly one outline holding one is proposed to be joined with it.
+// The proposal is named under the buttons and the neighbour drawn dashed pink; only this button or P joins them.
+def proposedBtn = btn("Join as proposed  (P)"); proposedBtn.setVisible(false); proposedBtn.setEnabled(false)
+proposedBtn.setToolTipText("<html>This outline holds no ionomycin spot and touches exactly one outline that holds one (dashed pink):<br>join the two, if they are one cell. Any other key leaves them apart. Key P</html>")
 keepBtn.setToolTipText("This outline is a cell: it counts as checked. Key K"); notCellBtn.setToolTipText("This outline is not a cell: it is removed and remembered as looked at. Key N")
 redrawBtn.setToolTipText("Draw around the cell yourself; your outline takes this one's place. Key R"); skipBtn.setToolTipText("No decision now: this outline comes back at the end. Key S")
 backBtn.setToolTipText("Show the outline before this one again. Key B"); stopCheckBtn.setToolTipText("Leave the walk; what you decided stays. Key Esc. Hold H to hide every outline while you look.")
 def walkLine = note("&nbsp;"); walkLine.lines = 3
 def walkRows = new javax.swing.JPanel(); walkRows.setLayout(new javax.swing.BoxLayout(walkRows, javax.swing.BoxLayout.Y_AXIS)); walkRows.setOpaque(false); walkRows.setAlignmentX(0f)
-walkRows.add(row(keepBtn, notCellBtn, redrawBtn, joinKeyBtn)); walkRows.add(row(skipBtn, backBtn, stopCheckBtn)); walkRows.add(walkLine); walkRows.setVisible(false)
+walkRows.add(row(keepBtn, notCellBtn, redrawBtn, joinKeyBtn)); walkRows.add(row(skipBtn, backBtn, stopCheckBtn, proposedBtn)); walkRows.add(walkLine); walkRows.setVisible(false)
 Closure stopWalk = { -> }            // set below, once the walk exists: whatever leads away from choosing cells leaves the walk first
 // Cells chosen earlier on this recording, saved as the person worked: offered here, and loaded only when this is pressed.
 def resumeBtn = btn("Continue where you stopped"); def resumeNote = note("")
@@ -8918,6 +8934,8 @@ def refresh = { boolean force ->
             CalciumCellAppearance.add(ov, c, edge, selectedAreas.contains(i), open ? CalciumCellAppearance.UNCHECKED : Color.white, walking ? 0.6f : 1f)
         }
         if (!nothing && walking && walk.shape != null && !(walk.redraw == true)) CalciumCellAppearance.add(ov, walk.shape as Roi, false, true, CalciumCellAppearance.ASKED, 1f)
+        // the neighbour proposed to be joined with the outline asked about (ionomycin spots): dashed, in the pink of the spots
+        if (!nothing && walking && walk.proposal != null && !(walk.redraw == true)) { def r = (Roi) ((walk.proposal as Map).roi as Roi).clone(); r.setPosition(0); r.setFillColor(null); r.setStrokeColor(CalciumSpots.MARK); r.setStroke(PROPOSED); ov.add(r) }
         // the ionomycin spots, over everything else: small dots leave the outlines readable
         Map spotCount = spotTally(all, cells, left)
         if (spotCount != null && !nothing && !hiddenKinds.contains('spots')) spots.draw(ov, spotCount.free as List)
@@ -8962,6 +8980,7 @@ def refresh = { boolean force ->
             CalciumTheme.primary(suggestBtn, blue == 'suggest'); CalciumTheme.primary(acceptAllBtn, blue == 'accept'); CalciumTheme.primary(continueBtn, blue == 'continue'); CalciumTheme.primary(addRespondersBtn, blue == 'responders'); CalciumTheme.primary(checkBtn, blue == 'check')
         } catch (Throwable ignored) { }
         if (detecting) sayNext("wait while the cell outlines are made (see the bar below).")
+        else if (walking && walk.proposal != null) sayNext("decide on the orange outline: <b>P</b> joins it with the dashed pink one, <b>K</b> keep, <b>N</b> not a cell, <b>R</b> redraw, <b>J</b> join with another. <b>Esc</b> stops.")
         else if (walking) sayNext("decide on the orange outline: <b>K</b> keep, <b>N</b> not a cell, <b>R</b> redraw, <b>J</b> join with a neighbour. <b>Esc</b> stops; what you decided stays.")
         else if (checkNext) sayNext("press <b>Check one by one (" + openOutlines + ")</b>: " + openCells + (openCells == 1 ? " cell has" : " cells have") + " not been looked at one by one." + (nUnsure > 0 ? " Or <b>" + ACCEPT_UNSURE + " (" + nUnsure + ")</b> first." : "") + " <b>Continue to measure</b> stays open: the tables then say first pass.")
         else if (measuredNow && respondersNext) sayNext("these " + cells.length + " cells are measured. <b>Add cells that respond…</b> (no outline yet) and measure again, or go on to <b>Analyze responses</b>.")
@@ -9123,10 +9142,37 @@ def walkStatus = { Map item ->
     [status: 'gone', roi: null]
 }
 def walkLeft = { -> walk == null ? [] : openItems(walk.every == true).findAll { !(walk.done as Set).contains(it.key) } }
+/** With ionomycin spots: the neighbour proposed to be joined with an outline that holds no spot (CalciumSpots.joinPartner), the
+ *  one outline on the picture (a cell that counts, or a suggestion shown) that holds a spot and comes within 2 pixels of it.
+ *  [roi, kind: 'cell' or 'suggestion', p: a suggestion's entry, name: what it is in words, where: on which side], or null.
+ *  It is worked out for this outline only, so it costs a few milliseconds. Nothing is joined here: only P does that. */
+def walkProposal = { Roi shape ->
+    if (spots == null || shape == null || spots.countIn(shape) != 0) return null
+    def sp = splitCells(); Roi[] all = (Roi[]) sp.all
+    java.awt.Rectangle bounds = shape.getBounds(), near = shape.getBounds(); near.grow(CalciumSpots.TOUCH, CalciumSpots.TOUCH)
+    def itself = { Roi r -> r.getBounds() == bounds && CalciumMeasurement.shapeId(r) == CalciumMeasurement.shapeId(shape) }
+    List<Map> close = []
+    ((Roi[]) sp.cells).each { Roi c -> if (near.intersects(c.getBounds()) && !itself(c)) close << [roi: c, kind: 'cell'] }
+    unusedProposals(all).findAll { shownKind(it) }.each { p -> Roi r = p.roi as Roi; if (near.intersects(r.getBounds()) && !itself(r)) close << [roi: r, kind: 'suggestion', p: p] }
+    if (close.isEmpty()) return null
+    int j = CalciumSpots.joinPartner(shape, close.collect { it.roi as Roi } as Roi[], close.collect { spots.countIn(it.roi as Roi) } as int[], spots.width, spots.height)
+    if (j < 0) return null
+    Map found = close[j]; Roi r = found.roi as Roi
+    if (found.kind == 'cell') {
+        int at = all.findIndexOf { CalciumOutlines.idOf(it) == CalciumOutlines.idOf(r) }
+        found.name = 'your cell ' + (at + 1) + (stateOf(r, carriedIn(all)).checked == true ? ' (white)' : ' (yellow, not yet checked)')
+    } else found.name = 'the suggestion ' + ((found.p as Map).strip == true ? 'flagged as a thin strip' : 'graded ' + GRADE_TEXT[Math.min(3, (int) (found.p as Map).grade)])
+    double dx = r.getBounds().getCenterX() - bounds.getCenterX(), dy = r.getBounds().getCenterY() - bounds.getCenterY()
+    found.where = Math.abs(dx) > 2 * Math.abs(dy) ? (dx > 0 ? 'to its right' : 'to its left') : Math.abs(dy) > 2 * Math.abs(dx) ? (dy > 0 ? 'below it' : 'above it') : (dy > 0 ? 'below it' : 'above it') + (dx > 0 ? ' to the right' : ' to the left')
+    found
+}
 walkShow = { Map item, String said = null ->
     if (walk == null) return
     Map now = walkStatus(item)
     walk.item = item; walk.shape = now.roi; walk.status = now.status; walk.redraw = false; walk.join = false
+    // the join the ionomycin spots propose for this outline, if any: named below and drawn dashed pink; only P takes it
+    walk.proposal = now.roi != null && (now.status == 'open' || now.status == 'kept') ? walkProposal(now.roi as Roi) : null
+    proposedBtn.setEnabled(walk.proposal != null)
     steps.colourPic.deleteRoi(); rm.deselect()
     if (now.roi != null) walkView(now.roi as Roi)
     int done = (walk.done as Set).size(), left = walkLeft().size()
@@ -9139,6 +9185,8 @@ walkShow = { Map item, String said = null ->
         if (item.kind == 'cell' || item.cellId != null) { Map st = now.status == 'refused' ? ((refused.get(item.key as String)?.state ?: [:]) as Map) : stateOf(shape, carriedIn(cellRois())); what = '<b>Cell: ' + (st.how ?: 'chosen') + '</b>' + (st.checked == true ? ', checked (' + st.checkedHow + ')' : ', not yet checked') + '. ' }
         if (p != null) what += evidenceText(p)
         if (spots != null) what += (what ? '<br>' : '') + 'Ionomycin spots inside: ' + spots.countIn(shape) + '.'
+        if (walk.proposal != null) { Map pr = walk.proposal as Map
+            what += ' <b>Proposed join:</b> it touches one outline that holds a spot, ' + pr.name + ', ' + pr.where + ' (dashed pink). <b>P</b> joins the two; K, N, R or S leaves them apart (' + PROPOSAL_SHARE + ').' }
     }
     String turn = now.status == 'kept' ? ' K leaves it kept, N takes it out.' : now.status == 'refused' ? ' K takes that back and keeps it.' : now.status == 'gone' ? ' Press S for the next one.' : ''
     walkLine.say('<b>' + where + '.</b>' + turn + ' ' + what + (said ? '<br><font color=\'' + MUTED + '\'>' + said + '</font>' : ''))
@@ -9169,6 +9217,7 @@ def walkStart = { ->
     def canvas = steps.colourPic.getCanvas()
     walk = [every: every, done: [] as Set, skipped: [] as Set, shown: [], pos: -1, item: null, shape: null, status: '', hide: false, redraw: false, join: false, view: canvas == null ? null : new java.awt.Rectangle(canvas.getSrcRect())]
     removeMode.setSelected(false); rm.deselect(); joinPicks.clear(); steps.colourPic.deleteRoi()
+    proposedBtn.setVisible(spots != null)   // joins are proposed only from ionomycin spots (which cannot be found while checking)
     checkBtn.getParent()?.setVisible(false); walkRows.setVisible(true); frame.refreshContents()
     java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().addKeyEventDispatcher(walkKeys)
     String opening = every ? 'Second pass: every measured cell, one by one.' : null
@@ -9400,6 +9449,26 @@ def walkJoinArm = { ->
     walkLine.say('<b>Join:</b> click the neighbouring outline that is part of the same cell (a cell or a suggestion). <b>Esc</b> leaves the outline as it is.')
     refresh(true)
 }
+/** The walk's outline and another (a cell's ID or a suggestion's entry) become one cell, as one decision of the walk that Undo
+ *  takes back whole; the joined cell is then the outline shown, so that J adds a third piece. [id] or [problem: why not]. */
+def walkJoinWith = { Map item, def other, String label ->
+    Map plan = joinPlan([walkCellId(item) ?: item.p, other])
+    if (plan.problem) return [problem: plan.problem]
+    String id = null
+    def top = cellEdits.history.isEmpty() ? null : cellEdits.history.last()
+    walkDecide(label) { id = joinApply(plan) }
+    def after = cellEdits.history.isEmpty() ? null : cellEdits.history.last()
+    if (after != null && !after.is(top)) after.walkAlso = ['c:' + id]   // Undo offers the outlines it brings back again
+    if (item.kind == 'suggestion') item.cellId = id
+    Roi made = cellRois().find { CalciumOutlines.idOf(it) == id }
+    if (made == null) { walkNext(); return [id: id] }
+    def b = made.getBounds()
+    Map joinedItem = [key: 'c:' + id, kind: 'cell', id: id, roi: made, cx: b.getCenterX(), cy: b.getCenterY()]
+    (walk.done as Set) << joinedItem.key
+    walk.shown = (walk.shown as List).take((walk.pos as int) + 1) + [joinedItem]; walk.pos = (walk.shown as List).size() - 1
+    walkShow(joinedItem, 'Joined: ' + (plan.pieces as List).size() + ' outlines are one cell now, checked by you.' + CalciumInstaller.escape(joinedSaid(id) as String) + ' J adds another piece; K goes on.')
+    [id: id]
+}
 /** The click that names the neighbouring piece: the two become one cell, and the joined cell is the outline shown, so that J
  *  adds a third piece. True when the click was the join's (also when it named nothing that can be joined: J stays on). */
 def walkJoinAt = { int x, int y ->
@@ -9413,29 +9482,27 @@ def walkJoinAt = { int x, int y ->
     def offer = unusedProposals(all).findAll { shownKind(it) && (it.roi as Roi).contains(x, y) && !(it.roi as Roi).is(shown) }.min { size(it.roi as Roi) }
     def other = cell != null && (offer == null || size(cell) <= size(offer.roi as Roi)) ? CalciumOutlines.idOf(cell) : offer
     if (other == null) { walkLine.say('<b>Join:</b> ' + (shown.contains(x, y) ? 'that is the outline shown.' : 'there is no other outline there.') + ' Click inside the neighbouring outline that is part of the same cell, or press <b>Esc</b>.'); return true }
-    Map plan = joinPlan([shownId ?: item.p, other])
-    if (plan.problem) { walkLine.say('<b>Not joined.</b> ' + plan.problem + ' Click another outline, or press <b>Esc</b>.'); return true }
-    String id = null
-    def top = cellEdits.history.isEmpty() ? null : cellEdits.history.last()
-    walkDecide('join outlines') { id = joinApply(plan) }
-    def after = cellEdits.history.isEmpty() ? null : cellEdits.history.last()
-    if (after != null && !after.is(top)) after.walkAlso = ['c:' + id]   // Undo offers the outlines it brings back again
-    if (item.kind == 'suggestion') item.cellId = id
-    Roi made = cellRois().find { CalciumOutlines.idOf(it) == id }
-    if (made == null) { walkNext(); return true }
-    def b = made.getBounds()
-    Map joinedItem = [key: 'c:' + id, kind: 'cell', id: id, roi: made, cx: b.getCenterX(), cy: b.getCenterY()]
-    (walk.done as Set) << joinedItem.key
-    walk.shown = (walk.shown as List).take((walk.pos as int) + 1) + [joinedItem]; walk.pos = (walk.shown as List).size() - 1
-    walkShow(joinedItem, 'Joined: ' + (plan.pieces as List).size() + ' outlines are one cell now, checked by you.' + CalciumInstaller.escape(joinedSaid(id) as String) + ' J adds another piece; K goes on.')
+    Map done = walkJoinWith(item, other, 'join outlines')
+    if (done.problem) walkLine.say('<b>Not joined.</b> ' + done.problem + ' Click another outline, or press <b>Esc</b>.')
     true
+}
+/** P in the walk: the outline shown and the neighbour the ionomycin spots propose for it (walkProposal, drawn dashed pink)
+ *  become one cell, as one decision. Only this key or its button joins them; K, N, R and S leave them apart. The proposal is
+ *  worked out again at the press, so that it is the one for the outlines as they are now. */
+def walkProposedJoin = { ->
+    if (walk == null || walk.item == null || walk.redraw == true || walk.join == true) return
+    Map item = walk.item as Map; Map now = walkStatus(item)
+    Map pr = now.roi == null || now.status == 'gone' || now.status == 'refused' ? null : walkProposal(now.roi as Roi)
+    if (pr == null) { walkShow(item, spots == null ? 'P joins as the ionomycin spots propose, and there are no spots. J joins this outline with a neighbour you click.' : 'Nothing is proposed to join with this outline: P joins an outline that holds no ionomycin spot with the one outline beside it that holds one.'); return }
+    Map done = walkJoinWith(item, pr.kind == 'cell' ? CalciumOutlines.idOf(pr.roi as Roi) : pr.p, 'join with the proposed neighbour')
+    if (done.problem) walkShow(item, 'Not joined: ' + done.problem)
 }
 /** A key of the walk. pressed: the key went down (H hides every outline for as long as it is held). True when the key was the walk's. */
 def walkKey = { int code, boolean pressed ->
     if (walk == null) return false
     def K = java.awt.event.KeyEvent
     if (code == K.VK_H) { if (walk.hide != pressed) { walk.hide = pressed; refresh(true) }; return true }
-    if (!(code in [K.VK_K, K.VK_N, K.VK_R, K.VK_S, K.VK_B, K.VK_J, K.VK_ESCAPE, K.VK_ENTER])) return false
+    if (!(code in [K.VK_K, K.VK_N, K.VK_R, K.VK_S, K.VK_B, K.VK_J, K.VK_P, K.VK_ESCAPE, K.VK_ENTER])) return false
     if (!pressed) return true
     boolean drawing = walk.redraw == true, joining = walk.join == true
     if (code == K.VK_ESCAPE) { if (drawing) { walk.redraw = false; steps.colourPic.deleteRoi(); walkShow(walk.item as Map, 'Redraw left: the outline is as it was.') } else if (joining) walkShow(walk.item as Map, 'Join left: nothing was joined.') else walkEnd() }
@@ -9444,6 +9511,7 @@ def walkKey = { int code, boolean pressed ->
     else if (code == K.VK_R) { if (drawing) walkRedrawTake() else walkRedrawArm() }
     else if (drawing) { }                 // while an outline is being drawn the other keys wait
     else if (code == K.VK_J) walkJoinArm()
+    else if (code == K.VK_P) walkProposedJoin()   // P, not J: J keeps one meaning (the next click names the neighbour). Were J to join at once while a proposal is shown, a person who wants another neighbour would get the proposed one joined first.
     else if (code == K.VK_K) walkKeep()
     else if (code == K.VK_N) walkNot()
     else if (code == K.VK_S) walkSkip()
@@ -9461,7 +9529,7 @@ walkKeys = { java.awt.event.KeyEvent e ->
     boolean plain = !(e.isMetaDown() || e.isControlDown() || e.isAltDown())
     if (onPlugin && (!plain || at instanceof javax.swing.text.JTextComponent)) return false
     boolean ours = false
-    if (e.getID() == java.awt.event.KeyEvent.KEY_TYPED) ours = 'knrsbhj'.indexOf((int) Character.toLowerCase(e.getKeyChar())) >= 0
+    if (e.getID() == java.awt.event.KeyEvent.KEY_TYPED) ours = 'knrsbhjp'.indexOf((int) Character.toLowerCase(e.getKeyChar())) >= 0
     else if (plain) { try { ours = walkKey(e.getKeyCode(), e.getID() == java.awt.event.KeyEvent.KEY_PRESSED) } catch (Throwable t) { status.setText('' + t) } }
     if (onPicture || ours) { e.consume(); return true }
     false
@@ -9471,6 +9539,7 @@ keepBtn.addActionListener({ e -> walkKeep() } as java.awt.event.ActionListener)
 notCellBtn.addActionListener({ e -> walkNot() } as java.awt.event.ActionListener)
 redrawBtn.addActionListener({ e -> if (walk?.redraw == true) walkRedrawTake() else walkRedrawArm() } as java.awt.event.ActionListener)
 joinKeyBtn.addActionListener({ e -> walkJoinArm() } as java.awt.event.ActionListener)
+proposedBtn.addActionListener({ e -> walkProposedJoin() } as java.awt.event.ActionListener)
 skipBtn.addActionListener({ e -> walkSkip() } as java.awt.event.ActionListener)
 backBtn.addActionListener({ e -> walkBack() } as java.awt.event.ActionListener)
 stopCheckBtn.addActionListener({ e -> walkEnd() } as java.awt.event.ActionListener)
@@ -10396,9 +10465,10 @@ nextSpotBtn.addActionListener({ e ->
 } as java.awt.event.ActionListener)
 /** Proposals to join two outlines, for the person to decide on: a cell or a suggestion on the picture that holds no ionomycin
  *  spot and touches exactly one outline that holds one. A list of [empty: outline, full: outline], in the order of the cells and
- *  then the suggestions; empty while there are no spots. Nothing is joined. NOT ON A KEY OR A BUTTON, and not to be offered as
- *  it is: on 14 Dec 2026 FSK + NGF Pro 2 only 1 of its 17 proposals joined two outlines reviewers saw as one cell
- *  (CalciumSpots.joinProposals). Worked out once per change of the outlines or of the spots. */
+ *  then the suggestions; empty while there are no spots. Nothing is joined: Check one by one names the proposal of the
+ *  outline it shows (walkProposal, the same rule for that outline alone) and joins the two only on P or its button. A weak
+ *  hint: on 14 Dec 2026 FSK + NGF Pro 2 only 1 of its 17 proposals joined two outlines reviewers saw as one cell
+ *  (CalciumSpots.joinProposals). The whole list is for tests and checks; worked out once per change of the outlines or spots. */
 String spotJoinsKey = null; List spotJoinsMade = []
 def spotJoins = { ->
     if (spots == null) return []
@@ -10619,7 +10689,7 @@ if (!clearedAtStart.isEmpty()) {
 if (testGui) { binding.setVariable("hooks", [nextLine: nextLine, addRespondersBtn: addRespondersBtn, addMissedBtn: addMissedBtn, continueBtn: continueBtn, acceptAllBtn: acceptAllBtn, autoSuggestAsked: { -> autoSuggestAsked }, legendClicked: { String k, boolean o -> legendClicked.call(k, o) }, hiddenKinds: hiddenKinds, cellRois: cellRois, sensBox: sensBox, basisFor: basisFor, responseSeen: { -> responseSeen }, reveal: { -> reveal() }, runSensitivity: runSensitivity, trace: trace, respondsLegend: respondsLegend, viewAllBtn: viewAllBtn, viewBaselineBtn: viewBaselineBtn, viewResponseBtn: viewResponseBtn, viewGrayBtn: viewGrayBtn, kindOf: kindOf, stripLegend: stripLegend, legend: legend, evidenceText: evidenceText, forStepFour: forStepFour, selectionNote: selectionNote, selectionBasis: { -> selectionBasis }, changeBtn: changeBtn, changeRecording: changeRecording, continueBtn: continueBtn, backToCellsBtn: backToCellsBtn, backToMeasureBtn: backToMeasureBtn, cards: [s1, s2, s3, s4], recordingNote: recordingNote, detectionProgress: detectionProgress, suggestBtn: suggestBtn, edgeBox: edgeBox, addBtn: addBtn, setForceFresh: { boolean v -> forceFresh = v }, setupCellpose: setupCellpose, findCellposePython: findCellposePython, setupBtn: setupBtn, setupRow: setupRow, cpLabel: cpLabel, showCellposeState: showCellposeState, setupText: SETUP_TEXT, saveMovie: saveMovie, makeMovie: makeMovie, rm: rm, refresh: refresh, go: go, status: status, steps: steps, outDir: outDir, viewSwitch: viewSwitch, hiddenLine: hiddenLine, showSwitches: legendEntries, moreBtn: moreBtn, recordingName: recordingName, frame: frame, suggest: suggest, acceptAt: acceptAt, acceptAll: acceptAll, acceptUnsure: acceptUnsure, hoverAt: hoverAt, proposals: proposals, result: result, info: info, removeSelected: removeSelected, undoLast: undoLast, root: root, ownMark: ownMark, reopenBtn: reopenBtn, recordingReady: recordingReady, recordingClosed: recordingClosed, carriedIn: carriedIn, setOpenAgain: { Closure c -> openAgain = c }, analysisMeasurement: { -> analysisMeasurement }, editHint: editHint, undoBtn: undoBtn, askChange: askChange, cellEdits: cellEdits,
     checkBtn: checkBtn, keepBtn: keepBtn, notCellBtn: notCellBtn, redrawBtn: redrawBtn, skipBtn: skipBtn, backBtn: backBtn, stopCheckBtn: stopCheckBtn, walkRows: walkRows, walkLine: walkLine, walk: { -> walk }, walkKey: walkKey, walkKeys: walkKeys,
     chosenHow: chosenHow, refused: refused, stateOf: stateOf, openItems: openItems, choiceKey: choiceKey, measuredKey: measuredKey, uncheckedLine: uncheckedLine, clickCellAt: clickCellAt, takeBackAt: takeBackAt,
-    spotsBtn: spotsBtn, spots: { -> spots }, spotsLine: spotsLine, spotsRow: spotsRow, nextSpotBtn: nextSpotBtn, spotsFirstBox: spotsFirstBox, spotsLegend: spotsLegend, spotJoins: spotJoins, spotsSeen: { -> spotsSeen }, spotsEndedBlind: { -> spotsEndedBlind },
+    spotsBtn: spotsBtn, spots: { -> spots }, spotsLine: spotsLine, spotsRow: spotsRow, nextSpotBtn: nextSpotBtn, spotsFirstBox: spotsFirstBox, spotsLegend: spotsLegend, spotJoins: spotJoins, spotsSeen: { -> spotsSeen }, spotsEndedBlind: { -> spotsEndedBlind }, proposedBtn: proposedBtn, walkProposal: walkProposal, walkProposedJoin: walkProposedJoin,
     resumeBtn: resumeBtn, resumeRows: resumeRows, resumeNote: resumeNote, writeProgress: writeProgress, continueProgress: continueProgress, progressZip: progressZip, progressCsv: progressCsv,
     joinBtn: joinBtn, loadBtn: loadBtn, joinKeyBtn: joinKeyBtn, joinPlan: joinPlan, joinOutlines: joinOutlines, joinSelected: joinSelected, joinPicks: joinPicks, pickForJoin: pickForJoin,
     loadOutlines: loadOutlines, loadSaid: loadSaid, setOutlineChooser: { Closure c -> chooseOutlineFile = c }, moreRows: moreRows, blindKeys: { -> [blind: blindCellKeys, notBlind: notBlindKeys] }, cellKey: cellKey]); refresh(true); return }
