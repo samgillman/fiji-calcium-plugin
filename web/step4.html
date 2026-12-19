@@ -55,6 +55,9 @@
       <p class="fine help">Diagnostics are saved separately and do not change the calls. Version 2 protocols only.</p>
       <h3>Review marks</h3>
       <label class="check" title="After each analysis, a responder flagged as a possible passing object or as a rise on the edge is marked Did not respond, with the reason Passing object. A mark can be removed."><input type="checkbox" id="automatic-marks"> Mark possible passing objects as not responders</label>
+      <h3>Fading</h3>
+      <label class="check" title="Before the calls, each cell is divided by the fade of the typical cell of this recording, scaled to that cell. Meant for a recording that fades from frame 1. Needs 20 or more cells."><input type="checkbox" id="fading-correction"> Correct for fading (provisional)</label>
+      <p class="fine help">Slow drift that is left is then called in both directions, most over a long response window: end the response window where the response is expected. Tried on the recordings of 14 Dec 2026 only. Off: the traces are analysed as measured.</p>
       <h3>This page</h3>
       <div class="actions"><button id="toggle-help" type="button" title="Show or hide the explanations under the settings and plots">Show explanations</button><button id="log" type="button" disabled>View log</button></div>
     </details>

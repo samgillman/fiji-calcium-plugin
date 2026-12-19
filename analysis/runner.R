@@ -53,6 +53,89 @@ if (nzchar(setting('roi_registry_file'))) {
   registry$Included_in_measurement <- tolower(as.character(registry$Included_in_measurement))%in%c('true','1','yes')
   if (!setequal(registry$Cell[registry$Included_in_measurement],cells))stop('ROI registry does not match measured cell columns')
 }
+# Optional correction for fading, off unless the settings name it. With it off nothing here runs and every output is
+# what it was before this option existed.
+# Why: in a recording that fades from frame 1 (bleaching, dye loss) a rise has to beat the fall before it reaches the
+# threshold, more so in a dish that fades faster. How: the shape of the fade is taken from the recording itself, the
+# size of it from each cell.
+#  1. Each usable cell is divided by its F0 (mean of the normalization baseline frames). The typical cell is the median
+#     of those traces at every frame.
+#  2. The typical fade D(t) is 1 minus the least-squares non-increasing curve through the typical cell, scaled so that
+#     the curve averages 1 over the baseline frames. A curve that can only fall cannot follow a response: where most
+#     cells rise it stays flat, so a response common to the dish is left as it is.
+#  3. Each cell gets one number a >= 0, how strongly it fades compared with the typical cell: the robust fit through
+#     the origin of 1 - F/F0 on D(t) (10 Huber passes, then up to 10 Tukey biweight passes; the scale is the larger of
+#     the cell's frame-to-frame noise and the MAD of its residuals, so a response counts as an outlier, not as fading).
+#  4. The cell's fluorescence is divided by 1 - a * D(t). That curve averages 1 over the baseline frames and never
+#     rises, so the correction can raise a later value but never lower it, and F0 stays where it was.
+# Left as measured: every cell when the typical cell fades by less than 2 %, and a cell whose fitted fade passes 80 %.
+# The run stops when fewer than 20 cells can be used, because a median of a few cells is no typical cell.
+# Tried on the 16 recordings of 14 Dec 2026 only. Provisional.
+FADING_METHOD <- 'typical_fade_scaled_per_cell'
+FADING_MIN_CELLS <- 20L; FADING_MIN_TYPICAL <- 0.02; FADING_MAX_CELL <- 0.8
+fading <- setting('fading_correction')
+fading_extra <- character()
+fading_amplitude <- function(z, d, sigma) {
+  w <- rep(1, length(z)); a <- 0; r <- z; scale <- sigma
+  for (pass in seq_len(10L)) {
+    a <- max(0, sum(w * d * z) / max(sum(w * d * d), 1e-12)); r <- z - a * d
+    scale <- max(sigma, 1.4826 * stats::median(abs(r - stats::median(r))))
+    w <- ifelse(abs(r) <= 1.345 * scale, 1, 1.345 * scale / pmax(abs(r), 1e-12))
+  }
+  for (pass in seq_len(10L)) {
+    u <- r / (4.685 * scale); w <- ifelse(abs(u) < 1, (1 - u * u)^2, 0)
+    if (sum(w * d * d) < 0.2 * sum(d * d)) break
+    a <- max(0, sum(w * d * z) / max(sum(w * d * d), 1e-12)); r <- z - a * d
+  }
+  a
+}
+if (nzchar(fading)) {
+  if (fading != FADING_METHOD) stop(paste('Unknown fading correction:', fading))
+  progress(7, 'Correcting for fading')
+  frames_base <- seq.int(first, last)
+  values <- as.matrix(dt[cells]); storage.mode(values) <- 'double'
+  f0 <- colMeans(values[frames_base, , drop = FALSE], na.rm = TRUE)
+  reason <- rep('', length(cells))
+  reason[!is.finite(f0) | f0 <= 1e-6] <- 'F0 is not above zero'
+  reason[!nzchar(reason) & colSums(!is.finite(values)) > 0] <- 'the trace has missing samples'
+  if (!is.null(registry)) {
+    with_background <- registry$Cell[is.finite(registry$Background_pixels) & registry$Background_pixels > 0]
+    reason[!nzchar(reason) & !(cells %in% with_background)] <- 'the cell has no local background'
+  }
+  usable <- !nzchar(reason)
+  if (sum(usable) < FADING_MIN_CELLS) stop(sprintf('The fading correction needs at least %d usable cells to find the typical fade; this recording has %d. Untick "Correct for fading" and run again.', FADING_MIN_CELLS, sum(usable)))
+  relative <- sweep(values[, usable, drop = FALSE], 2, f0[usable], '/')
+  typical <- apply(relative, 1, stats::median)
+  curve <- -stats::isoreg(-typical)$yf
+  curve <- curve / mean(curve[frames_base])
+  typical_fade <- 1 - curve
+  amplitude <- rep(NA_real_, length(cells)); corrected <- values
+  if (max(typical_fade) < FADING_MIN_TYPICAL) {
+    reason[usable] <- sprintf('the typical cell fades by less than %g %%', 100 * FADING_MIN_TYPICAL)
+  } else for (j in which(usable)) {
+    step <- diff(values[, j])
+    sigma <- max(1.4826 * stats::median(abs(step - stats::median(step))) / sqrt(2), 1e-9) / f0[j]
+    a <- fading_amplitude(1 - values[, j] / f0[j], typical_fade, sigma)
+    amplitude[j] <- a
+    divisor <- 1 - a * typical_fade
+    if (min(divisor) > 1 - FADING_MAX_CELL) corrected[, j] <- values[, j] / divisor
+    else reason[j] <- sprintf('the fitted fade passes %g %%', 100 * FADING_MAX_CELL)
+  }
+  done <- usable & !nzchar(reason)
+  write(data.frame(Cell = cells, Status = ifelse(done, 'Corrected', 'Not corrected'), Reason = reason,
+    Fade_relative_to_typical = amplitude,
+    Fitted_fade_at_end_percent = 100 * amplitude * typical_fade[length(typical_fade)],
+    F0_measured = f0, stringsAsFactors = FALSE), 'fading_correction.csv')
+  write(data.frame(Frame = dt$Frame, Time = time, Typical_cell = typical, Typical_curve = curve,
+    Typical_fade_percent = 100 * typical_fade, Cells = sum(usable)), 'fading_typical_cell.csv')
+  for (j in which(done)) dt[[cells[j]]] <- corrected[, j]
+  write(dt, 'fading_corrected_fluorescence.csv')
+  fading_extra <- c(fading_correction_method = paste0('Before normalization each cell is divided by 1 - a * D(t). D(t): 1 minus the least-squares non-increasing curve through the median over cells of F/F0, the curve scaled to average 1 over the baseline frames. a >= 0: one number per cell, robust fit through the origin of 1 - F/F0 on D(t), 10 Huber passes then up to 10 Tukey biweight passes, scale the larger of the frame-to-frame noise and the MAD of the residuals. Left as measured: every cell when D stays below ', 100 * FADING_MIN_TYPICAL, ' %, a cell whose fitted fade passes ', 100 * FADING_MAX_CELL, ' %, a cell without F0, without all samples or without local background. Provisional.'),
+    fading_typical_fade_at_end_percent = format(100 * typical_fade[length(typical_fade)], digits = 6),
+    fading_cells_used_for_typical = as.character(sum(usable)), fading_cells_corrected = as.character(sum(done)),
+    fading_cells_not_corrected = as.character(length(cells) - sum(done)),
+    fading_files = 'fading_correction.csv (one row per cell), fading_typical_cell.csv (the typical cell and its curve), fading_corrected_fluorescence.csv (what was normalized); input_corrected_fluorescence.csv stays as measured')
+}
 normalized <- data.frame(Time=time)
 quality <- metrics <- vector('list',length(cells))
 for(i in seq_along(cells)) {
@@ -148,6 +231,7 @@ extra <- c(R_version=as.character(getRversion()),jsonlite_version=as.character(p
   window_metrics='Local prestimulus reference; observed samples in each declared response window; no extrapolation',
   QC_policy='Warnings retained; no automatic low-F0-to-SD or peak-outlier exclusion',denominator='Responded / (Responded + Did not respond); technical exclusions and unscorable records separate',
   replication='Cells are nested observations; biological-unit summaries require supplied IDs',diagnostics='Exploratory sensitivity and negative-control outputs do not replace applied results')
+extra <- c(extra, fading_extra)
 all_settings <- rbind(settings,provenance,data.frame(key=names(extra),value=unname(extra)))
 all_settings <- all_settings[!duplicated(all_settings$key,fromLast=TRUE),,drop=FALSE]
 write(all_settings,'analysis_manifest.csv')

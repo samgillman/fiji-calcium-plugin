@@ -17,7 +17,11 @@ def bundle():
             info.create_system=3; info.external_attr=0o100644 << 16
             z.writestr(info,content)
     data=out.getvalue()
-    return START+'\nclass CalciumSimpleCaBundle {\n    static final String HASH = "'+hashlib.sha256(data).hexdigest()+'"\n    static final String DATA = "'+base64.b64encode(data).decode()+'"\n}\n'+END
+    # A string constant in a class file holds at most 65535 characters. The engine passed that with the fading correction
+    # (2026.12.15.1), so it travels in parts joined at load, as the page does.
+    text=base64.b64encode(data).decode(); parts=[text[i:i+60000] for i in range(0,len(text),60000)]
+    return (START+'\nclass CalciumSimpleCaBundle {\n    static final String HASH = "'+hashlib.sha256(data).hexdigest()+'"\n    static final List<String> PARTS = [\n        "'
+            +'",\n        "'.join(parts)+'"]\n    static final String DATA = PARTS.join("")\n}\n'+END)
 
 # The Step 4 web page travels inside the same single plugin file, in a block of its own.
 WEB_START='// BEGIN GENERATED WEB BUNDLE'
@@ -61,7 +65,11 @@ def sync(check=False):
         # ZIP host metadata and zlib output can differ across OS/Python builds.
         # Verify the installed payload's digest and exact uncompressed sources instead.
         digest=re.search(r'HASH = "([a-f0-9]{64})"',s[a:b]).group(1)
-        data=base64.b64decode(re.search(r'DATA = "([A-Za-z0-9+/=]+)"',s[a:b]).group(1),validate=True)
+        listed=re.search(r'PARTS = \[(.*?)\]',s[a:b],re.S)
+        if not listed: raise ValueError('Run python tools/embed_analysis.py before packaging')
+        parts=re.findall(r'"([A-Za-z0-9+/=]+)"',listed.group(1))
+        if any(len(part)>65000 for part in parts): raise ValueError('An embedded analysis part is too long for a string constant')
+        data=base64.b64decode(''.join(parts),validate=True)
         if hashlib.sha256(data).hexdigest()!=digest: raise ValueError('Invalid embedded analysis checksum')
         with zipfile.ZipFile(io.BytesIO(data)) as z:
             expected=sources()
