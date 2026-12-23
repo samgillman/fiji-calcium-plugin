@@ -1,4 +1,4 @@
-// Ca²⁺ Imaging (Wang Lab)                                                                  version 2026.12.17.1
+// Ca²⁺ Imaging (Wang Lab)                                                                  version 2026.12.19.1
 // One plugin for the whole job on one recording:
 //   1. choose the recording (already open in Fiji, or a file) and a folder for the results
 //   2. the plugin makes the cells visible: all-frames picture, response (found automatically, if there is one), and a
@@ -251,7 +251,7 @@ class CalciumSteps {
     void prepare(ImagePlus imp, boolean lookForResponse) {
         movie = imp; n = imp.getStackSize(); w = imp.getWidth(); h = imp.getHeight()
         try { recordingPrint = printOf(imp) } catch (Throwable ignored) { recordingPrint = "" }
-        say(CalciumRelease.NAME + ", version 2026.12.17.1")
+        say(CalciumRelease.NAME + ", version 2026.12.19.1")
         say("Recording: " + imp.getTitle() + " (" + n + " frames, " + w + " x " + h + ", " + imp.getBitDepth() + "-bit)")
         // Did the field move? Nothing is corrected; moved frames are named so that they can be kept out of baselines.
         try { motionShifts = CalciumMotion.shifts(imp.getStack(), n) } catch (Throwable ignored) { motionShifts = null }
@@ -1117,7 +1117,7 @@ class CalciumSensitivity {
 
 /** Release lookup sends no recording data. Installation requires an explicit button click. */
 class CalciumRelease {
-    static final String VERSION = "2026.12.17.1"
+    static final String VERSION = "2026.12.19.1"
     static final String REPOSITORY = "https://github.com/samgillman/fiji-calcium-plugin"
     static final String API = "https://api.github.com/repos/samgillman/fiji-calcium-plugin/releases/latest"
     // Download names. They stay as they are: installed copies of earlier versions look for exactly these.
@@ -2222,11 +2222,23 @@ class CalciumRRuntime {
     static final String R_VERSION = '4.5.2'
     static final String JSONLITE_VERSION = '2.0.0'
     static final String MAMBA_VERSION = '2.10.0-0'
-    static final Map HASHES = [
-        'linux-64':'701f39c06f8e6a670a0e186c8479b9e5c0502a2f0cda6cef65d83bdd2875e8bd',
-        'osx-64':'8421462a1ef1df9f7acd114f9e2a24c1332ce4f4e29f44465b4acb44e2755172',
-        'osx-arm64':'c547639f5caf742236641c362746abb4a3505774753ecd08fe341643670c4c01',
-        'win-64':'f8b4284bd4eb1134122eaf93b3ea6c7be567e596de5829e1a6f478e34e41974a']
+    /** The files of micromamba 2.10.0-0 that are accepted, by SHA-256; any file listed for a platform passes.
+     *  On 18 Dec 2026 the micromamba project replaced the Linux and Mac files of this release under the same name and address
+     *  (mamba-org/micromamba-releases, issues 114 to 116): the same program, with the build folder written into it replaced by
+     *  /opt/micromamba-unrelocated-prefix, the file size unchanged, and on Apple Silicon signed again. For those platforms
+     *  the first checksum is the file served until then, which computers set up before that day still hold; the second is
+     *  the file served since. Each second file was rebuilt from the first by that replacement alone and compared with the
+     *  download (19 Dec 2026): byte for byte the same on linux-64 and osx-64, and on osx-arm64 the same in every byte before
+     *  the code signature. Keep the first checksums: without them every computer already set up would set R up again. */
+    static final Map<String,List<String>> HASHES = [
+        'linux-64':['701f39c06f8e6a670a0e186c8479b9e5c0502a2f0cda6cef65d83bdd2875e8bd','443d1d661dae658b6759b11202ab3f914678e4a0fff571d27c0d574182d1b520'],
+        'osx-64':['8421462a1ef1df9f7acd114f9e2a24c1332ce4f4e29f44465b4acb44e2755172','7145a006d7885546b4e3fdfb5115eafa8a8a19b7e11f3d1fdb7ae3ac25bae2dc'],
+        'osx-arm64':['c547639f5caf742236641c362746abb4a3505774753ecd08fe341643670c4c01','ac64879196cd2dac613001da3ca6692d50a2ae1610abea22de054de24dae6476'],
+        'win-64':['f8b4284bd4eb1134122eaf93b3ea6c7be567e596de5829e1a6f478e34e41974a']]
+    /** Whether these bytes are one of the files accepted for the platform. */
+    static boolean accepted(String platform, byte[] file, Map<String,List<String>> hashes = HASHES) {
+        file != null && CalciumInstaller.digest(file) in (hashes[platform] ?: [])
+    }
     static String platform(String os = System.getProperty('os.name'), String arch = System.getProperty('os.arch')) {
         boolean arm = arch.toLowerCase(Locale.ROOT) in ['aarch64','arm64']
         boolean x64 = arch.toLowerCase(Locale.ROOT) in ['amd64','x86_64']
@@ -2256,7 +2268,7 @@ class CalciumRRuntime {
         return command(env) + (platform().startsWith('win') ? [script.path] : ['--file='+script.path,'--args']) + args
     }
     void verifyExecutable() {
-        if (!executable().isFile() || CalciumInstaller.digest(executable().bytes) != HASHES[platform()]) throw new IOException('The R launcher failed verification. Run setup again.')
+        if (!executable().isFile() || !accepted(platform(), executable().bytes)) throw new IOException('The R launcher failed verification. Run setup again.')
     }
     void probe(File env,CalciumLocalJob job) {
         // Windows launchers can strip quotes inside inline -e expressions. Use the same file path as analysis.
@@ -2285,7 +2297,7 @@ class CalciumRRuntime {
             byte[] binary = CalciumInstaller.fetch('https://github.com/mamba-org/micromamba-releases/releases/download/'+MAMBA_VERSION+'/micromamba-'+platform,32*1024*1024,{ n,total ->
                 job.check(); int percent=total>0?(int)(100L*n/total):0; if(percent!=lastDownload){lastDownload=percent; job.progress(5+(int)(percent/5),'Downloading R setup: '+percent+'%')}
             })
-            if (CalciumInstaller.digest(binary) != HASHES[platform]) throw new IOException('R installer checksum verification failed')
+            if (!accepted(platform, binary)) throw new IOException('R installer checksum verification failed')
             executable().parentFile.mkdirs(); File temp = File.createTempFile('mamba-', '.tmp', executable().parentFile); temp.bytes=binary
             try { java.nio.file.Files.move(temp.toPath(),executable().toPath(),java.nio.file.StandardCopyOption.REPLACE_EXISTING) } finally { temp.delete() }
             if (!platform.startsWith('win') && !executable().setExecutable(true)) throw new IOException('Could not enable the R installer')
